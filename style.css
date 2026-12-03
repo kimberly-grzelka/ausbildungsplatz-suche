@@ -69,7 +69,7 @@ main { max-width: 680px; margin: 0 auto; padding: 0 16px; }
   content: ""; position: absolute; right: -40px; top: -40px; width: 160px; height: 160px;
   border-radius: 50%; background: rgba(255,255,255,.12);
 }
-.hero-num { font-size: 48px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; min-width: 56px; text-align: center; }
+.hero-num { flex: none; font-size: 48px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; min-width: 56px; text-align: center; }
 .hero-label { font-size: 19px; font-weight: 650; }
 .hero-sub { font-size: 13px; opacity: .85; margin-top: 2px; }
 
@@ -289,3 +289,31 @@ textarea { resize: vertical; line-height: 1.5; }
 .spinner.dark { border-color: var(--fill); border-top-color: var(--blue); }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Aktualisieren */
+.hero { padding-right: 56px; overflow: clip; }
+.hero > div { min-width: 0; }
+.photo-box[hidden] { display: none; }
+.refresh { z-index: 1; }
+.refresh { position: absolute; top: 12px; right: 12px; width: 36px; height: 36px; border-radius: 50%; border: 0;
+  background: rgba(255,255,255,.22); color: #fff; font-size: 20px; line-height: 36px; cursor: pointer; }
+.refresh.spin { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Bewerbungsfoto */
+.photo-box { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; }
+.photo-box img { width: 84px; height: 108px; object-fit: cover; border-radius: 12px; background: var(--fill); flex: none; }
+.photo-box .btn { margin: 6px 0 0; }
+.switch-row { display: flex; gap: 8px; align-items: center; font-size: 15px; }
+
+/* E-Mail-Vorschau wie eine echte Mail */
+.mail-preview { border: 0.5px solid var(--sep); border-radius: 14px; overflow: hidden; background: var(--card, #fff); margin-bottom: 12px; }
+.mail-row { display: flex; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 0.5px solid var(--sep); font-size: 15px; }
+.mail-row span { color: var(--label2); flex: none; }
+.mail-row input { border: 0; background: transparent; font: inherit; color: inherit; flex: 1; min-width: 0; padding: 0; outline: none; }
+.mail-preview textarea { border: 0; border-radius: 0; width: 100%; box-sizing: border-box; padding: 12px; font: inherit; font-size: 15px; background: transparent; color: inherit; resize: vertical; }
+.mail-attach { padding: 10px 12px; border-top: 0.5px solid var(--sep); font-size: 14px; color: var(--blue); background: var(--fill); }
+
+/* Technik-Bereich in den Einstellungen */
+details.advanced { margin-top: 22px; border-top: 0.5px solid var(--sep); padding-top: 12px; }
+details.advanced summary { color: var(--label2); font-size: 14px; cursor: pointer; }

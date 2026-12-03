@@ -35,6 +35,7 @@
         <div class="hero-label" id="hero-label">neue Stellen für dich</div>
         <div class="hero-sub" id="updated">Stellen werden geladen …</div>
       </div>
+      <button class="refresh" id="btn-refresh" aria-label="Aktualisieren">↻</button>
     </div>
     <div class="legend">
       <span><i class="dot plus">+</i> merken</span>
@@ -73,6 +74,23 @@
       <ul id="doc-list" class="doc-list"></ul>
     </div>
     <p class="footnote">Haken = kommt mit in die PDF. Alles bleibt nur auf deinem Handy.</p>
+
+    <h2 class="section-title">Dein Bewerbungsfoto</h2>
+    <div class="group pad">
+      <div id="photo-box" class="photo-box" hidden>
+        <img alt="Bewerbungsfoto">
+        <div>
+          <label class="switch-row"><input type="checkbox" id="photo-use"> Dieses Foto in den Lebenslauf setzen</label>
+          <p class="footnote" id="photo-note"></p>
+          <button class="btn light" id="photo-check-btn">✨ Foto-Check</button>
+        </div>
+      </div>
+      <label class="btn tinted wide" style="margin-top:0">
+        <input type="file" id="photo-input" accept="image/*" hidden>
+        📸 Neues Foto hochladen
+      </label>
+      <p class="footnote" style="margin:4px 0 0">Die KI prüft dein Foto und setzt es in deinen Lebenslauf, genau dahin, wo jetzt dein altes Foto ist. Solange du kein neues hochlädst, bleibt dein Lebenslauf wie er ist.</p>
+    </div>
 
     <div id="cv-check" hidden>
       <button class="btn tinted wide" id="cv-check-btn">✨ Lebenslauf von der KI prüfen lassen</button>

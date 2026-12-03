@@ -266,11 +266,74 @@ function showStatus(id) {
       ${Object.entries(STATUS).map(([k, v]) =>
         `<button class="${v.cls} ${a.status === k ? 'active' : ''}" data-sheet="set-status" data-status="${k}" data-id="${esc(id)}">${esc(v.label)}</button>`).join('')}
     </div>
-    <label class="field">Notiz (z. B. Termin, Ansprechpartner)
+    ${a.status === 'gespraech' || a.termin ? `
+    <div class="group pad">
+      <h3>📅 Termin fürs Gespräch</h3>
+      <label class="field">Datum<input id="t-datum" type="date" value="${esc(a.termin?.datum || '')}"></label>
+      <label class="field">Uhrzeit<input id="t-zeit" type="time" value="${esc(a.termin?.zeit || '')}"></label>
+      <label class="field">Ort<input id="t-ort" value="${esc(a.termin?.ort || [j.plz, j.ort].filter(Boolean).join(' '))}"></label>
+      <button class="btn green wide" data-sheet="calendar" data-id="${esc(id)}">In meinen Kalender eintragen</button>
+    </div>` : ''}
+    <div class="group pad">
+      <h3>✉️ Antwort bekommen?</h3>
+      <p class="footnote" style="margin:4px 0 8px">Kopier die Antwort-Mail hier rein oder lade einen Screenshot hoch. Die KI stellt den Stand um und trägt einen Termin ein.</p>
+      <textarea id="answer-text" rows="4" placeholder="Antwort der Firma hier einfügen …"></textarea>
+      <div class="row">
+        <label class="btn light">📷 Screenshot<input type="file" id="answer-img" accept="image/*" hidden></label>
+        <button class="btn tinted" data-sheet="answer" data-id="${esc(id)}">✨ Auswerten</button>
+      </div>
+    </div>
+    <label class="field">Notiz (z. B. Ansprechpartner)
       <textarea id="app-note" rows="3">${esc(a.note || '')}</textarea>
     </label>
     <button class="btn wide" data-sheet="save-note" data-id="${esc(id)}">Speichern</button>
   `);
+  $('#answer-img').addEventListener('change', e => { const f = e.target.files[0]; if (f) readAnswer(id, null, f); });
+}
+
+/* Antwort der Firma von der KI lesen lassen */
+async function readAnswer(id, text, img) {
+  const a = state.apps[id]; const j = findJob(id) || a.job;
+  if (!state.settings.geminiKey) return noAiSheet();
+  if (!text && !img) return toast('Bitte erst die Antwort einfügen');
+  toast('Die KI liest die Antwort …');
+  try {
+    const parts = [];
+    if (img) parts.push({ inline_data: { mime_type: img.type || 'image/png', data: await blobToBase64(img) } });
+    parts.push({ text: `Das ist die Antwort einer Firma (${j.arbeitgeber}) auf eine Bewerbung um einen Ausbildungsplatz. ${text ? 'Text: «' + text.slice(0, 4000) + '»' : 'Siehe Bild.'}
+Heute ist ${today()}. Antworte als JSON:
+{"status": "gespraech" (Einladung zu Gespräch, Test oder Probearbeiten) | "zusage" | "absage" | "beworben" (nur Eingangsbestätigung oder Rückfrage),
+ "datum": "JJJJ-MM-TT oder leer", "zeit": "HH:MM oder leer", "ort": "Adresse oder leer",
+ "kurz": "ein freundlicher Satz auf Deutsch, was in der Mail steht und was sie jetzt tun sollte"}` });
+    const r = await gemini(parts, { json: true, temperature: 0 });
+    if (STATUS[r.status]) a.status = r.status;
+    if (r.datum) a.termin = { datum: r.datum, zeit: r.zeit || '', ort: r.ort || '' };
+    a.note = [a.note, r.kurz].filter(Boolean).join('\n'); save(); renderAll(); showStatus(id);
+    toast(r.kurz || 'Ausgewertet ✓', 6000);
+  } catch (e) { toast('KI hat nicht geklappt: ' + e.message, 5000); }
+}
+
+/* Termin als Kalender-Datei: iPhone fragt dann "Zum Kalender hinzufügen" */
+function calendarFile(id) {
+  const a = state.apps[id]; const j = findJob(id) || a.job;
+  const d = $('#t-datum').value, t = $('#t-zeit').value || '09:00', ort = $('#t-ort').value.trim();
+  if (!d) return toast('Bitte erst das Datum eintragen');
+  a.termin = { datum: d, zeit: $('#t-zeit').value, ort }; save();
+  const start = new Date(`${d}T${t}:00`); const end = new Date(start.getTime() + 60 * 60000);
+  const f = x => x.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const escI = x => String(x).replace(/[,;\\]/g, m => '\\' + m).replace(/\n/g, '\\n');
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Ausbildungsplatz-Suche//DE', 'BEGIN:VEVENT',
+    'UID:' + id + '-' + Date.now() + '@ausbildung', 'DTSTAMP:' + f(new Date()), 'DTSTART:' + f(start), 'DTEND:' + f(end),
+    'SUMMARY:' + escI('Vorstellungsgespräch ' + (j.arbeitgeber || '')), 'LOCATION:' + escI(ort),
+    'DESCRIPTION:' + escI('Ausbildung: ' + berufName(j) + (j.link ? '\n' + j.link : '')),
+    'BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY', 'DESCRIPTION:Morgen ist dein Vorstellungsgespräch', 'END:VALARM',
+    'BEGIN:VALARM', 'TRIGGER:-PT2H', 'ACTION:DISPLAY', 'DESCRIPTION:In 2 Stunden: Vorstellungsgespräch', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const blob = new Blob([ics], { type: 'text/calendar' });
+  const file = new File([blob], 'Vorstellungsgespraech.ics', { type: 'text/calendar' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file] }).catch(() => {});
+  else { location.href = URL.createObjectURL(blob); }
+  toast('Termin wird an deinen Kalender übergeben 📅', 4000);
 }
 
 /* ---------- Bewerbung fertig machen ---------- */
@@ -322,12 +385,13 @@ async function showApply(id) {
       : `<p class="hint">Noch keine Dateien. Lade unter „Unterlagen“ Lebenslauf und Zeugnisse hoch.</p>`}
 
     <div class="step"><span class="step-num">3</span><h3>Abschicken</h3></div>
-    <label class="field">E-Mail der Firma (steht meist in der Anzeige)
-      <input id="apply-email" type="email" inputmode="email" value="${esc(a.email || j.email || findEmail(j.beschreibung))}" placeholder="bewerbung@firma.de">
-    </label>
-    <label class="field">So sieht deine E-Mail aus (die PDF hängt automatisch dran)
+    <p class="footnote" style="margin:0 0 6px">So kommt deine E-Mail bei der Firma an:</p>
+    <div class="mail-preview">
+      <div class="mail-row"><span>An:</span><input id="apply-email" type="email" inputmode="email" value="${esc(a.email || j.email || findEmail(j.beschreibung))}" placeholder="E-Mail der Firma eintragen"></div>
+      <div class="mail-row"><span>Betreff:</span><b>${esc(mailSubject(j))}</b></div>
       <textarea id="apply-mail" rows="8">${esc(a.mail || defaultMail(j))}</textarea>
-    </label>
+      <div class="mail-attach">📎 ${esc(pdfName(j))}</div>
+    </div>
     <button class="btn accent wide" data-sheet="build" data-id="${esc(id)}" id="btn-build">📎 Bewerbungsmappe erstellen und senden</button>
     <p class="muted small">Danach öffnet sich das Teilen-Menü: „Mail“ antippen, ins Feld „An“ tippen und einfügen (die Adresse ist schon kopiert), senden. Gibt es nur ein Online-Formular, dort die PDF hochladen.</p>
     <button class="btn ghost wide" data-sheet="mark-sent" data-id="${esc(id)}">✓ Ich habe abgeschickt</button>
@@ -339,6 +403,15 @@ async function showApply(id) {
   if (hasKey && state.letterTemplate && !a.aiDone) runAI(id);
 }
 
+function mailSubject(j) {
+  const n = (state.settings.name || '').trim();
+  return `Bewerbung um einen Ausbildungsplatz als ${berufName(j)}${n ? ', ' + n : ''}`;
+}
+function pdfName(j) {
+  const name = (state.settings.name || '').trim();
+  const firm = (j.arbeitgeber || 'Firma').replace(/[^\wäöüÄÖÜß -]/g, '').trim().slice(0, 40);
+  return `Bewerbung ${name ? name + ' - ' : ''}${firm}.pdf`.replace(/\s+/g, ' ');
+}
 function defaultMail(j) {
   return `Sehr geehrte Damen und Herren,
 
@@ -513,7 +586,21 @@ async function buildPdf(id) {
       const bytes = await d.blob.arrayBuffer();
       if (d.type === 'application/pdf') {
         const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
-        (await out.copyPages(src, src.getPageIndices())).forEach(p => out.addPage(p));
+        const pages = await out.copyPages(src, src.getPageIndices());
+        pages.forEach(p => out.addPage(p));
+        if (d.kind === 'lebenslauf' && state.usePhoto) {
+          const photo = (await DB.all()).find(x => x.kind === 'foto');
+          if (photo) {
+            const b = await findPhotoBox(d);
+            if (b) {
+              const pg = pages[0]; const { width: W, height: H } = pg.getSize();
+              const x = b[1] / 1000 * W, w = (b[3] - b[1]) / 1000 * W, h = (b[2] - b[0]) / 1000 * H, y = H - b[2] / 1000 * H;
+              const img = await out.embedJpg(await cropJpeg(photo.blob, w / h));
+              pg.drawRectangle({ x: x - 1, y: y - 1, width: w + 2, height: h + 2, color: PDFLib.rgb(1, 1, 1) });
+              pg.drawImage(img, { x, y, width: w, height: h });
+            } else toast('Im Lebenslauf wurde kein Platz für ein Foto gefunden. Er bleibt wie er ist.', 5000);
+          }
+        }
       } else {
         const jpg = await toJpeg(d.blob);
         const img = await out.embedJpg(jpg);
@@ -535,7 +622,7 @@ async function buildPdf(id) {
     if (email) { try { await navigator.clipboard.writeText(email); } catch {} }
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       try {
-        await navigator.share({ files: [file], title: `Bewerbung um einen Ausbildungsplatz als ${beruf}${state.settings.name ? ', ' + state.settings.name : ''}`, text: mailText });
+        await navigator.share({ files: [file], title: mailSubject(j), text: mailText });
         askSent(id);
       } catch (e) { if (e.name !== 'AbortError') downloadBlob(blob, filename); }
     } else {
@@ -585,8 +672,8 @@ function showAddJob() {
 }
 
 /* ---------- Unterlagen ---------- */
-const KINDS = { lebenslauf: 'Lebenslauf', anschreiben: 'Anschreiben', zeugnis: 'Zeugnis', bescheinigung: 'Praktikum / Bescheinigung', sonstiges: 'Sonstiges' };
-const KIND_RANK = { lebenslauf: 0, zeugnis: 1, bescheinigung: 2, sonstiges: 3, anschreiben: 4 };
+const KINDS = { lebenslauf: 'Lebenslauf', anschreiben: 'Anschreiben', zeugnis: 'Zeugnis', bescheinigung: 'Praktikum / Bescheinigung', foto: 'Bewerbungsfoto', sonstiges: 'Sonstiges' };
+const KIND_RANK = { lebenslauf: 0, zeugnis: 1, bescheinigung: 2, sonstiges: 3, anschreiben: 4, foto: 5 };
 
 async function renderDocs() {
   $('#letter-template').value = state.letterTemplate;
@@ -603,6 +690,14 @@ async function renderDocs() {
     </li>`).join('') : '<li class="muted">Noch nichts hochgeladen.</li>';
   const cv = docs.find(d => d.kind === 'lebenslauf');
   $('#cv-check').hidden = !cv;
+  const photo = docs.find(d => d.kind === 'foto');
+  const box = $('#photo-box');
+  if (photo) {
+    if (box.dataset.id !== photo.id) { box.dataset.id = photo.id; box.querySelector('img').src = URL.createObjectURL(photo.blob); }
+    box.hidden = false;
+    $('#photo-use').checked = !!state.usePhoto;
+    $('#photo-note').textContent = state.photoCheck ? (state.photoCheck.ok ? '✓ Die KI findet das Foto passend.' : 'Die KI hat Tipps für ein besseres Foto.') : '';
+  } else box.hidden = true;
   if (cv && state.cvCheck) $('#cv-check-btn').textContent = '✓ Lebenslauf geprüft (nochmal ansehen)';
 }
 
@@ -622,7 +717,7 @@ async function classifyWithAI(doc) {
   return gemini([
     { inline_data: { mime_type: doc.type || 'application/pdf', data } },
     { text: `Das ist eine Bewerbungsunterlage. Antworte nur als JSON:
-{"art": "lebenslauf" | "anschreiben" | "zeugnis" | "bescheinigung" | "sonstiges",
+{"art": "lebenslauf" | "anschreiben" | "zeugnis" | "bescheinigung" | "foto" (nur ein Porträtfoto einer Person) | "sonstiges",
  "titel": "kurzer deutscher Name, z. B. Zeugnis Klasse 10 Halbjahr",
  "datum": "JJJJ-MM-TT, das Datum des Dokuments, sonst leer",
  "text": "nur bei art=anschreiben: der komplette Text des Anschreibens. Ersetze den Firmennamen durch [Firma] und den Ausbildungsberuf durch [Beruf]. Sonst leer."}` },
@@ -705,7 +800,8 @@ async function handleFiles(files, forceKind) {
       }
     } catch (err) { console.warn(err); }
     // Ein hochgeladenes Anschreiben kommt nicht in die Mappe, die App schreibt ja für jede Firma ein neues
-    if (doc.kind === 'anschreiben') doc.include = false;
+    if (doc.kind === 'anschreiben' || doc.kind === 'foto') doc.include = false;
+    if (doc.kind === 'foto') await setPhoto(doc);
     await DB.put(doc);
   }
   await sortDocs();
@@ -726,7 +822,7 @@ async function normalizeOrder() {
 $('#doc-list').addEventListener('change', async e => {
   const sel = e.target.closest('[data-doc="kind"]'); if (!sel) return;
   const docs = await DB.all(); const d = docs.find(x => x.id === sel.closest('li').dataset.id);
-  d.kind = sel.value; if (d.kind === 'anschreiben') d.include = false;
+  d.kind = sel.value; if (d.kind === 'anschreiben' || d.kind === 'foto') d.include = false;
   await DB.put(d); await sortDocs(); renderDocs();
 });
 $('#doc-list').addEventListener('click', async e => {
@@ -742,6 +838,68 @@ $('#doc-list').addEventListener('click', async e => {
     await DB.put(docs[i]); await DB.put(docs[k]);
   }
   await normalizeOrder(); renderDocs();
+});
+
+/* ---------- Bewerbungsfoto ---------- */
+async function setPhoto(doc) {
+  // nur ein Foto behalten: ältere Fotos löschen
+  for (const d of await DB.all()) if (d.kind === 'foto' && d.id !== doc.id) await DB.del(d.id);
+  state.usePhoto = true; state.photoCheck = null; save();
+  checkPhoto(doc);
+}
+async function checkPhoto(doc, show) {
+  if (!state.settings.geminiKey) return;
+  try {
+    const res = await gemini([
+      { inline_data: { mime_type: doc.type || 'image/jpeg', data: await blobToBase64(doc.blob) } },
+      { text: `Das ist ein Foto für eine Bewerbung um eine Büro-Ausbildung in Deutschland. Prüfe es freundlich und ehrlich wie eine Bewerbungsberaterin: Hintergrund ruhig, Licht, Gesicht gut sichtbar, freundlicher Ausdruck, gepflegte Kleidung, Ausschnitt (Kopf und Schultern), Bildqualität, kein Selfie-Look, keine Filter.
+Antworte als JSON: {"ok": true/false, "gut": ["..."], "besser": ["..."]}. Einfaches Deutsch, ohne Gedankenstriche, je höchstens 4 Punkte.` },
+    ], { json: true, temperature: 0.3 });
+    state.photoCheck = res; save(); renderDocs();
+    if (show !== false) showPhotoCheck();
+  } catch (e) { toast('Foto-Check hat nicht geklappt: ' + e.message, 5000); }
+}
+function showPhotoCheck() {
+  const c = state.photoCheck; if (!c) return;
+  const li = arr => (arr || []).map(x => `<li>${esc(x)}</li>`).join('');
+  openSheet(`<h2>📸 Dein Bewerbungsfoto</h2>
+    <p>${c.ok ? '<b>Passt gut für Bewerbungen!</b>' : '<b>Geht noch besser.</b> Ein neues Foto lohnt sich.'}</p>
+    ${c.gut?.length ? `<h3 style="margin-top:14px">Das ist gut</h3><ul>${li(c.gut)}</ul>` : ''}
+    ${c.besser?.length ? `<h3 style="margin-top:14px">Tipps</h3><ul>${li(c.besser)}</ul>` : ''}
+    <p class="muted small">Ein gutes Foto geht auch mit dem Handy: vor einer hellen Wand, Tageslicht vom Fenster, jemand anderes fotografiert auf Augenhöhe, Hochformat.</p>
+    <button class="btn wide" onclick="closeSheet()">OK</button>`);
+}
+// Wo sitzt das Foto im Lebenslauf? Die KI sucht die Stelle auf Seite 1.
+async function findPhotoBox(cv) {
+  if (cv.photoBox !== undefined) return cv.photoBox;
+  if (!state.settings.geminiKey) return null;
+  try {
+    const r = await gemini([
+      { inline_data: { mime_type: 'application/pdf', data: await blobToBase64(cv.blob) } },
+      { text: 'Gibt es auf der ersten Seite dieses Lebenslaufs ein Foto der Person? Antworte als JSON: {"foto": true/false, "box_2d": [ymin, xmin, ymax, xmax]} mit Werten 0 bis 1000 relativ zur ersten Seite.' },
+    ], { json: true, temperature: 0 });
+    cv.photoBox = r.foto && Array.isArray(r.box_2d) && r.box_2d.length === 4 ? r.box_2d.map(Number) : null;
+  } catch { return null; }
+  await DB.put(cv);
+  return cv.photoBox;
+}
+// Foto passend zuschneiden (wie "Füllen"), damit es genau in den Platz passt
+async function cropJpeg(blob, ratio) {
+  const bmp = await createImageBitmap(blob);
+  let sw = bmp.width, sh = bmp.width / ratio;
+  if (sh > bmp.height) { sh = bmp.height; sw = sh * ratio; }
+  const sx = (bmp.width - sw) / 2, sy = Math.max(0, (bmp.height - sh) * 0.3);
+  const c = document.createElement('canvas'); c.width = 600; c.height = Math.round(600 / ratio);
+  c.getContext('2d').drawImage(bmp, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(b => b.arrayBuffer().then(r), 'image/jpeg', 0.9));
+}
+$('#photo-input').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; handleFiles(f, 'foto'); });
+$('#photo-use').addEventListener('change', e => { state.usePhoto = e.target.checked; save(); });
+$('#photo-check-btn').addEventListener('click', async () => {
+  if (!state.settings.geminiKey) return noAiSheet();
+  if (state.photoCheck) return showPhotoCheck();
+  const d = (await DB.all()).find(x => x.kind === 'foto'); if (!d) return;
+  toast('Die KI schaut sich dein Foto an …'); checkPhoto(d, true);
 });
 
 /* Lebenslauf einmal von der KI prüfen lassen */
@@ -820,6 +978,33 @@ function renderPortale() {
 }
 $('#portal-beruf').addEventListener('change', renderPortale);
 
+/* ---------- Begrüßung: jede Tageszeit und jeden Tag ein anderer Satz ---------- */
+function greeting() {
+  const n = (state.settings.name || '').split(' ')[0] || '';
+  const N = n ? ', ' + n : '';
+  const now = new Date(); const h = now.getHours();
+  const day = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 864e5);
+  const lists = h < 5 ? [
+    `Noch wach${N}? Schlaf gut 🌙`, `Psst${N}, die Stellen laufen nicht weg 😴`,
+  ] : h < 11 ? [
+    `Guten Morgen${N}! Ich hoffe, du hast gut geschlafen ☀️`, `Guten Morgen${N}! Schau mal, was heute Neues da ist`,
+    `Moin${N}! Frischer Kaffee, frische Stellen ☕`, `Guten Morgen${N}! Heute ist ein guter Tag für eine Bewerbung`,
+    `Hallo Sonnenschein${N ? ' ' + n : ''} 🌤️`, `Guten Morgen${N}! Du schaffst das 💪`,
+    `Morgen${N}! Schön, dass du da bist`, `Guten Morgen${N}! Kleine Schritte bringen dich ans Ziel`,
+  ] : h < 14 ? [
+    `Hallo${N}! Schon was gegessen? 🥪`, `Mahlzeit${N}!`, `Hey${N}! Schön, dich zu sehen`,
+    `Hallo${N}! Läuft bei dir 😎`, `Hi${N}! Eine Bewerbung geht immer`,
+  ] : h < 18 ? [
+    `Hallo${N}! Wie war dein Tag bisher?`, `Hey${N}! Schön, dass du reinschaust`, `Hi${N}! Du bist auf einem guten Weg ✨`,
+    `Hallo${N}! Bleib dran, es lohnt sich`, `Na${N}? Lust auf eine Bewerbung?`,
+  ] : [
+    `Guten Abend${N}! Mach heute nicht mehr zu viel 🌙`, `Guten Abend${N}! Wie war dein Tag?`,
+    `Hallo${N}! Feierabend verdient 🛋️`, `Guten Abend${N}! Morgen früh gibt es neue Stellen`,
+    `Schönen Abend${N}! Du machst das super`,
+  ];
+  return lists[(day + h) % lists.length];
+}
+
 /* ---------- Einstellungen ---------- */
 function showSettings() {
   const s = state.settings;
@@ -828,20 +1013,21 @@ function showSettings() {
     <label class="field">Dein Vorname und Nachname (für den Dateinamen)<input id="s-name" value="${esc(s.name)}"></label>
     <label class="field">Wohnort oder PLZ (für die Portal-Links)<input id="s-ort" value="${esc(s.ort)}"></label>
     <label class="field">Umkreis in km<input id="s-km" type="number" inputmode="numeric" value="${esc(s.umkreis)}"></label>
-    <label class="field">Google-KI-Schlüssel (kostenlos, freiwillig)
-      <input id="s-key" type="password" autocomplete="off" value="${esc(s.geminiKey)}" placeholder="AIza…">
-    </label>
-    <p class="muted small">Holen auf <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> (mit Google-Konto anmelden, „API-Schlüssel erstellen“). Der Schlüssel bleibt nur auf diesem Gerät.</p>
+    <p class="muted small">${s.geminiKey ? '✓ Die KI ist eingerichtet. Du musst hier nichts weiter machen.' : 'Die KI ist noch nicht eingerichtet.'}</p>
     <button class="btn wide" data-sheet="save-settings">Speichern</button>
-    ${s.geminiKey ? `<button class="btn tinted wide" data-sheet="share-setup">📲 KI-Link für ein anderes Handy</button>
-    <p class="muted small">Schick diesen Link an Maya. Einmal auf ihrem Handy öffnen, dann ist die KI dort eingerichtet.</p>` : ''}
-    <hr style="border:0;border-top:0.5px solid var(--sep);margin:18px 0">
-    <h3>Sicherung</h3>
-    <p class="muted small">Speichert deine Bewerbungen, Notizen und das Anschreiben als Datei (ohne Zeugnisse). Gut vor einem Handywechsel.</p>
-    <div class="row">
-      <button class="btn light" data-sheet="export">Sicherung speichern</button>
-      <label class="btn light">Sicherung laden<input type="file" id="s-import" accept="application/json" hidden></label>
-    </div>
+    <details class="advanced">
+      <summary>Technik (nicht nötig)</summary>
+      <label class="field">Google-KI-Schlüssel
+        <input id="s-key" type="password" autocomplete="off" value="${esc(s.geminiKey)}" placeholder="AIza…">
+      </label>
+      ${s.geminiKey ? `<button class="btn tinted wide" data-sheet="share-setup">📲 Einrichtungs-Link teilen</button>
+      <p class="muted small">Richtet die App mit KI und Namen auf einem anderen Handy ein.</p>` : ''}
+      <p class="muted small" style="margin-top:14px">Sicherung: speichert Bewerbungen, Notizen und Anschreiben als Datei. Nur bei einem neuen Handy nötig.</p>
+      <div class="row">
+        <button class="btn light" data-sheet="export">Sicherung speichern</button>
+        <label class="btn light">Sicherung laden<input type="file" id="s-import" accept="application/json" hidden></label>
+      </div>
+    </details>
   `);
   $('#s-import').addEventListener('change', async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -895,6 +1081,8 @@ document.addEventListener('click', async e => {
       if (!confirm('Aus „Meine“ entfernen?')) return;
       delete state.apps[id]; state.rated[id] = 'minus'; save(); closeSheet(); renderAll(); break;
     case 'ai': runAI(id); break;
+    case 'calendar': calendarFile(id); break;
+    case 'answer': readAnswer(id, $('#answer-text').value.trim(), null); break;
     case 'fu-send': {
       a.followup = $('#fu-text').value; a.email = $('#fu-to').value.trim() || a.email; save();
       const jj = findJob(id) || a.job;
@@ -926,7 +1114,7 @@ document.addEventListener('click', async e => {
       });
       save(); closeSheet(); renderAll(); toast('Gespeichert'); break;
     case 'share-setup': {
-      const url = location.origin + location.pathname + '#ki=' + state.settings.geminiKey;
+      const url = location.origin + location.pathname + '#ki=' + state.settings.geminiKey + (state.settings.name ? '&name=' + encodeURIComponent(state.settings.name) : '');
       const text = 'Öffne diesen Link einmal auf deinem Handy, dann ist die KI in deiner Ausbildungs-App eingerichtet:';
       if (navigator.share) { try { await navigator.share({ title: 'Ausbildungs-App einrichten', text, url }); } catch {} }
       else { try { await navigator.clipboard.writeText(url); toast('Link kopiert. Schick ihn an Maya (z. B. per WhatsApp).', 4000); } catch { prompt('Diesen Link an Maya schicken:', url); } }
@@ -941,13 +1129,18 @@ document.addEventListener('click', async e => {
   }
 });
 $('#btn-settings').addEventListener('click', showSettings);
+$('#btn-refresh').addEventListener('click', async e => {
+  const b = e.currentTarget; b.classList.add('spin');
+  const before = jobs.length;
+  await loadJobs(); setTimeout(() => b.classList.remove('spin'), 500);
+  const diff = jobs.length - before;
+  toast(diff > 0 ? `${diff} neue Stellen geladen ✨` : 'Alles aktuell. Die Suche läuft mehrmals am Tag von allein.', 4000);
+});
 $('#btn-add-job').addEventListener('click', showAddJob);
 $('#search').addEventListener('input', renderNeu);
 
 function renderAll() {
-  const n = state.settings.name.split(' ')[0];
-  const h = new Date().getHours();
-  $('#hello').textContent = `${h < 11 ? 'Guten Morgen' : h < 18 ? 'Hallo' : 'Guten Abend'}${n ? ', ' + n : ''}!`;
+  $('#hello').textContent = greeting();
   renderNeu(); renderMeine();
   if ($('#view-portale').classList.contains('active')) renderPortale();
 }
@@ -956,7 +1149,10 @@ function renderAll() {
 (() => {
   const m = location.hash.match(/[#&]ki=([\w-]{20,})/);
   if (m) {
-    state.settings.geminiKey = m[1]; save();
+    state.settings.geminiKey = m[1];
+    const nm = location.hash.match(/[#&]name=([^&]+)/);
+    if (nm) state.settings.name = decodeURIComponent(nm[1]).slice(0, 60);
+    save();
     history.replaceState(null, '', location.pathname + location.search);
     setTimeout(() => toast('KI ist eingerichtet ✓', 4000), 300);
   }

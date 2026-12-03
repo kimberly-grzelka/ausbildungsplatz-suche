@@ -380,7 +380,8 @@ function fillTemplate(tpl, j) {
 
 async function showApply(id) {
   const a = state.apps[id]; const j = findJob(id) || a.job;
-  const docs = (await DB.all()).sort((x, y) => (x.order ?? 0) - (y.order ?? 0));
+  const docs = (await DB.all()).sort((x, y) => (x.order ?? 0) - (y.order ?? 0))
+    .filter(d => d.kind !== 'anschreiben' && d.kind !== 'foto' && !d.replaced && !(d.generated && !state.cv?.done));
   const letter = a.letter || fillTemplate(state.letterTemplate, j);
   const hasKey = !!state.settings.geminiKey;
   openSheet(`
@@ -399,7 +400,7 @@ async function showApply(id) {
     <div class="step"><span class="step-num">2</span><h3>Mappe zusammenstellen</h3></div>
     ${docs.length ? `<p class="muted small">Das kommt in die PDF (Reihenfolge änderst du unter „Unterlagen“):</p>
       <ul class="doc-list">${docs.map(d => `<li><input type="checkbox" class="apply-doc" value="${esc(d.id)}" ${d.include !== false ? 'checked' : ''}>
-        <span class="doc-name">${esc(d.name)}<span class="doc-kind">${esc(kindLabel(d.kind))}</span></span></li>`).join('')}</ul>`
+        <span class="doc-name">${esc(d.titel || d.name)}<span class="doc-kind">${esc(kindLabel(d.kind))}</span></span></li>`).join('')}</ul>`
       : `<p class="hint">Noch keine Dateien. Lade unter „Unterlagen“ Lebenslauf und Zeugnisse hoch.</p>`}
 
     <div class="step"><span class="step-num">3</span><h3>Abschicken</h3></div>
@@ -601,6 +602,11 @@ async function buildPdf(id) {
     const chosen = [...document.querySelectorAll('.apply-doc:checked')].map(c => c.value);
     const docs = (await DB.all()).filter(d => chosen.includes(d.id)).sort((x, y) => (x.order ?? 0) - (y.order ?? 0));
     for (const d of docs) {
+      if (d.generated && state.cv?.data) {
+        const cvDoc = await cvPdf(state.cv.data, await currentPhoto(d.oldPhoto));
+        (await out.copyPages(cvDoc, cvDoc.getPageIndices())).forEach(p => out.addPage(p));
+        continue;
+      }
       const bytes = await d.blob.arrayBuffer();
       if (d.type === 'application/pdf') {
         const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
@@ -696,7 +702,7 @@ const KIND_RANK = { lebenslauf: 0, zeugnis: 1, bescheinigung: 2, sonstiges: 3, a
 async function renderDocs() {
   $('#letter-template').value = state.letterTemplate;
   const all = (await DB.all()).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const docs = all.filter(d => d.kind !== 'anschreiben' && d.kind !== 'foto');
+  const docs = all.filter(d => d.kind !== 'anschreiben' && d.kind !== 'foto' && !d.replaced && !(d.generated && !state.cv?.done));
   const letterDoc = all.filter(d => d.kind === 'anschreiben').pop();
   const hasLetter = !!state.letterTemplate.trim();
   $('#letter-status').innerHTML = hasLetter
@@ -713,8 +719,16 @@ async function renderDocs() {
       <button data-doc="down" ${i === docs.length - 1 ? 'disabled' : ''} aria-label="Nach unten">↓</button>
       <button data-doc="del" aria-label="Löschen">🗑</button>
     </li>`).join('') : '<li class="muted">Noch nichts hochgeladen.</li>';
-  const cv = docs.find(d => d.kind === 'lebenslauf');
+  const cv = all.find(d => d.kind === 'lebenslauf');
   $('#cv-check').hidden = !cv;
+  const done = !!state.cv?.done;
+  $('#cv-done-row').hidden = !done;
+  $('#cv-check-btn').hidden = done;
+  $('#cv-status').innerHTML = done
+    ? `<b>✓ Dein Lebenslauf ist fertig</b> (überarbeitet am ${esc(fmtDate(state.cv.date))}).<br>Er kommt automatisch in jede Mappe, immer mit deinem aktuellen Foto und dem Datum von heute. Bei jeder Bewerbung wird nur noch das Anschreiben angepasst.`
+    : state.cv?.data ? '<b>Dein neuer Lebenslauf ist fast fertig.</b> Schau ihn dir einmal an und hak ihn ab.'
+    : 'Die KI macht aus deinem Lebenslauf einen modernen, klaren Lebenslauf, den auch die Bewerbungs-Programme der Firmen gut lesen können. Sie erfindet nichts dazu. Das machst du nur einmal.';
+  $('#cv-check-btn').textContent = state.cv?.data ? '✨ Entwurf ansehen' : '✨ Lebenslauf von der KI überarbeiten lassen';
   const photo = docs.find(d => d.kind === 'foto');
   const box = $('#photo-box');
   if (photo) {
@@ -723,7 +737,6 @@ async function renderDocs() {
     $('#photo-use').checked = !!state.usePhoto;
     $('#photo-note').textContent = state.photoCheck ? (state.photoCheck.ok ? '✓ Die KI findet das Foto passend.' : 'Die KI hat Tipps für ein besseres Foto.') : '';
   } else box.hidden = true;
-  if (cv && state.cvCheck) $('#cv-check-btn').textContent = '✓ Lebenslauf geprüft (nochmal ansehen)';
 }
 
 function guessKind(name) {
@@ -853,7 +866,7 @@ $('#doc-list').addEventListener('change', async e => {
 $('#doc-list').addEventListener('click', async e => {
   const b = e.target.closest('button[data-doc], input[data-doc]'); if (!b) return;
   const id = b.closest('li').dataset.id; const act = b.dataset.doc;
-  const docs = (await DB.all()).sort((a, c) => a.order - c.order).filter(d => d.kind !== 'anschreiben' && d.kind !== 'foto');
+  const docs = (await DB.all()).sort((a, c) => a.order - c.order).filter(d => d.kind !== 'anschreiben' && d.kind !== 'foto' && !d.replaced && !(d.generated && !state.cv?.done));
   const i = docs.findIndex(d => d.id === id);
   if (act === 'include') { docs[i].include = b.checked; await DB.put(docs[i]); return; }
   if (act === 'del') { if (!confirm(`„${docs[i].titel || docs[i].name}“ wirklich löschen?`)) return; await DB.del(id); }
@@ -900,7 +913,7 @@ async function findPhotoBox(cv) {
   if (!state.settings.geminiKey) return null;
   try {
     const r = await gemini([
-      { inline_data: { mime_type: 'application/pdf', data: await blobToBase64(cv.blob) } },
+      { inline_data: { mime_type: cv.type || 'application/pdf', data: await blobToBase64(cv.blob) } },
       { text: 'Gibt es auf der ersten Seite dieses Lebenslaufs ein Foto der Person? Antworte als JSON: {"foto": true/false, "box_2d": [ymin, xmin, ymax, xmax]} mit Werten 0 bis 1000 relativ zur ersten Seite.' },
     ], { json: true, temperature: 0 });
     cv.photoBox = r.foto && Array.isArray(r.box_2d) && r.box_2d.length === 4 ? r.box_2d.map(Number) : null;
@@ -926,6 +939,185 @@ $('#photo-check-btn').addEventListener('click', async () => {
   const d = (await DB.all()).find(x => x.kind === 'foto'); if (!d) return;
   toast('Die KI schaut sich dein Foto an …'); checkPhoto(d, true);
 });
+
+
+/* ---------- Lebenslauf: einmal von der KI modern überarbeiten, dann fertig ---------- */
+const CV_ORIG = d => d.kind === 'lebenslauf' && !d.generated;
+async function cvSource(cv) {
+  if (isDocx(cv)) return { text: 'Lebenslauf (aus Word-Datei):\n' + (await docxToText(cv.blob)) };
+  return { inline_data: { mime_type: cv.type || 'application/pdf', data: await blobToBase64(cv.blob) } };
+}
+async function reworkCV(extra) {
+  if (!state.settings.geminiKey) return noAiSheet();
+  const all = await DB.all();
+  const cv = all.filter(CV_ORIG).pop();
+  if (!cv) return toast('Lade zuerst deinen Lebenslauf hoch');
+  const btn = $('#cv-check-btn'); btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> KI überarbeitet deinen Lebenslauf …';
+  openSheet(`<h2>Dein Lebenslauf</h2><p><span class="spinner dark"></span> Die KI liest deinen Lebenslauf und macht ihn modern und klar. Das dauert etwa 20 Sekunden …</p>`);
+  try {
+    const data = await gemini([await cvSource(cv), { text: `Du bist eine erfahrene Bewerbungsberaterin in Deutschland (Stand ${today().slice(0, 4)}). Überarbeite diesen Lebenslauf einer jungen Bewerberin für eine kaufmännische Ausbildung im Büro.
+Ziel: ein moderner, klarer Lebenslauf, den auch automatische Bewerbungs-Programme (ATS) gut lesen: Standard-Überschriften, neueste Einträge zuerst, einheitliches Datumsformat "MM/JJJJ bis MM/JJJJ" oder "seit MM/JJJJ", kurze aktive Stichpunkte, passende Fachbegriffe für Büroberufe (z. B. MS Office, Organisation, Kundenkontakt), aber nur, wenn es im Original belegt ist.
+Ganz wichtig: Erfinde NICHTS. Keine neuen Noten, Daten, Firmen, Kenntnisse oder Erfahrungen. Nur umformulieren, ordnen, Rechtschreibung korrigieren und Unnötiges weglassen (z. B. Religion, Eltern-Berufe). Keine Gedankenstriche, keine Emojis.
+${extra ? 'Zusätzliche Angaben der Bewerberin (dürfen verwendet werden): «' + extra.slice(0, 1500) + '»' : ''}
+Antworte als JSON:
+{"name": "", "adresse": "Straße Nr., PLZ Ort", "telefon": "", "email": "", "geburt": "TT.MM.JJJJ in Ort oder leer",
+ "wohnort": "nur der Ort",
+ "profil": "Kurzprofil in 2 bis 3 Sätzen, nur aus belegten Fakten, in der Ich-Form ohne 'Ich' am Satzanfang zu häufen",
+ "abschnitte": [{"titel": "Schulbildung" | "Praktische Erfahrung" | "Ehrenamt" | ..., "eintraege": [{"zeit": "", "titel": "", "ort": "Schule oder Firma, Ort", "punkte": [""]}]}],
+ "kenntnisse": [{"label": "EDV" | "Sprachen" | "Sonstiges" | ..., "text": ""}],
+ "interessen": "",
+ "aenderungen": ["was du verbessert hast, kurz, einfach, max. 6 Punkte"],
+ "fehlt": ["Angaben, die fehlen und wichtig wären, z. B. Telefonnummer oder voraussichtlicher Abschluss, max. 4 Punkte"]}` }], { json: true, temperature: 0.3 });
+    state.cv = { data, done: false, date: today(), extra: extra || '' };
+    // Altes Foto aus dem Lebenslauf holen (falls noch kein neues Foto da ist)
+    let gen = all.find(d => d.generated);
+    let oldPhoto = gen?.oldPhoto || null;
+    if (!oldPhoto) { try { oldPhoto = await extractCvPhoto(cv); } catch {} }
+    const blob = new Blob([await (await cvPdf(data, await currentPhoto(oldPhoto))).save()], { type: 'application/pdf' });
+    gen = { ...(gen || {}), id: 'cv-generated', name: 'Lebenslauf.pdf', titel: 'Lebenslauf (überarbeitet)', kind: 'lebenslauf', generated: true,
+      type: 'application/pdf', blob, oldPhoto, include: gen?.include ?? false, order: gen?.order ?? cv.order ?? 0, added: Date.now() };
+    await DB.put(gen); save();
+    showCvDraft();
+  } catch (e) { closeSheet(); toast('KI hat nicht geklappt: ' + e.message, 5000); }
+  finally { btn.disabled = false; renderDocs(); }
+}
+async function currentPhoto(oldPhoto) {
+  const p = state.usePhoto !== false ? (await DB.all()).find(x => x.kind === 'foto') : null;
+  return p ? p.blob : oldPhoto;
+}
+function showCvDraft() {
+  const d = state.cv.data; const li = a => (a || []).map(x => `<li>${esc(x)}</li>`).join('');
+  openSheet(`<h2>Dein neuer Lebenslauf</h2>
+    <button class="btn tinted wide" id="cv-open">📄 Lebenslauf ansehen</button>
+    ${d.aenderungen?.length ? `<h3 style="margin-top:16px">Das hat die KI verbessert</h3><ul class="cv-list">${li(d.aenderungen)}</ul>` : ''}
+    ${d.fehlt?.length ? `<h3>Das fehlt noch</h3><ul class="cv-list">${li(d.fehlt)}</ul>
+      <label class="field">Schreib es einfach hier rein, die KI baut es ein:<textarea id="cv-extra" rows="3" placeholder="z. B. Telefon 0170 1234567, Realschulabschluss voraussichtlich 07/2027">${esc(state.cv.extra || '')}</textarea></label>
+      <button class="btn light wide" data-sheet="cv-again">✨ Mit diesen Angaben neu machen</button>` : ''}
+    <p class="muted small">Die KI erfindet nichts dazu. Schau ihn dir einmal in Ruhe an. Dein Foto sitzt oben rechts, so wie es in Deutschland üblich ist.</p>
+    <button class="btn green wide" data-sheet="cv-done">✓ Passt so, Lebenslauf ist fertig</button>`);
+  $('#cv-open').addEventListener('click', openCvPdf);
+}
+async function openCvPdf() {
+  const gen = (await DB.all()).find(d => d.generated); if (!gen) return;
+  const blob = new Blob([await (await cvPdf(state.cv.data, await currentPhoto(gen.oldPhoto))).save()], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const w = window.open(url, '_blank'); if (!w) location.href = url;
+}
+async function finishCv() {
+  const all = await DB.all();
+  for (const d of all) if (CV_ORIG(d)) { d.include = false; d.replaced = true; await DB.put(d); }
+  const gen = all.find(d => d.generated); if (gen) { gen.include = true; await DB.put(gen); }
+  state.cv.done = true; state.cv.date = today(); save();
+  closeSheet(); renderDocs(); toast('Lebenslauf ist fertig ✓ Ab jetzt kommt er automatisch in jede Mappe.', 4500);
+}
+
+/* Foto aus dem alten Lebenslauf ausschneiden (PDF wird dafür kurz als Bild gezeichnet) */
+async function extractCvPhoto(cv) {
+  if (cv.type !== 'application/pdf' && !/^image\//.test(cv.type)) return null;
+  const box = await findPhotoBox(cv); if (!box) return null;
+  let canvas;
+  if (cv.type === 'application/pdf') {
+    if (!window.pdfjsLib) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.min.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+    const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await cv.blob.arrayBuffer()) }).promise;
+    const page = await pdf.getPage(1); const vp = page.getViewport({ scale: 3 });
+    canvas = document.createElement('canvas'); canvas.width = vp.width; canvas.height = vp.height;
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+  } else if (/^image\//.test(cv.type)) {
+    const bmp = await createImageBitmap(cv.blob);
+    canvas = document.createElement('canvas'); canvas.width = bmp.width; canvas.height = bmp.height;
+    canvas.getContext('2d').drawImage(bmp, 0, 0);
+  } else return null;
+  const [y0, x0, y1, x1] = box.map(v => v / 1000);
+  const sx = x0 * canvas.width, sy = y0 * canvas.height, sw = (x1 - x0) * canvas.width, sh = (y1 - y0) * canvas.height;
+  if (sw < 20 || sh < 20) return null;
+  const c = document.createElement('canvas'); c.width = Math.round(sw); c.height = Math.round(sh);
+  c.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+}
+
+/* Den neuen Lebenslauf als schlichte, gut lesbare PDF zeichnen */
+async function cvPdf(d, photoBlob) {
+  const { PDFDocument, StandardFonts, rgb } = PDFLib;
+  const pdf = await PDFDocument.create();
+  const f = await pdf.embedFont(StandardFonts.Helvetica), fb = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const W = 595.28, H = 841.89, M = 56, ink = rgb(0.12, 0.12, 0.14), grey = rgb(0.42, 0.42, 0.46), accent = rgb(0.16, 0.33, 0.62);
+  const T = s => winAnsiSafe(String(s || '').replace(/\s*[–—]\s*/g, ' bis '));
+  let page = pdf.addPage([W, H]); let y = H - M;
+  const need = h => { if (y - h < M) { page = pdf.addPage([W, H]); y = H - M; } };
+  const wrap = (text, font, size, maxW) => {
+    const out = []; let line = '';
+    for (const w of T(text).split(/\s+/).filter(Boolean)) {
+      const t = line ? line + ' ' + w : w;
+      if (font.widthOfTextAtSize(t, size) > maxW && line) { out.push(line); line = w; } else line = t;
+    }
+    if (line) out.push(line); return out;
+  };
+  const text = (s, x, size, font = f, color = ink) => page.drawText(T(s), { x, y, size, font, color });
+  // Kopf mit Foto oben rechts
+  const PW = 100, PH = 130; const hasPhoto = !!photoBlob;
+  const headW = W - 2 * M - (hasPhoto ? PW + 20 : 0);
+  if (hasPhoto) {
+    try {
+      const img = await pdf.embedJpg(await cropJpeg(photoBlob, PW / PH));
+      page.drawImage(img, { x: W - M - PW, y: H - M - PH + 8, width: PW, height: PH });
+    } catch {}
+  }
+  y -= 4; text('LEBENSLAUF', M, 10, fb, accent); y -= 26;
+  for (const l of wrap(d.name, fb, 24, headW)) { text(l, M, 24, fb); y -= 28; }
+  y += 6;
+  for (const l of [d.adresse, d.telefon && 'Telefon: ' + d.telefon, d.email && 'E-Mail: ' + d.email, d.geburt && 'Geboren am ' + d.geburt].filter(Boolean)) {
+    for (const w of wrap(l, f, 10.5, headW)) { y -= 15; text(w, M, 10.5, f, grey); }
+  }
+  y = Math.min(y - 22, hasPhoto ? H - M - PH - 18 : y - 22);
+  const section = title => {
+    need(40); text(T(title).toUpperCase(), M, 11, fb, accent); y -= 7;
+    page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 0.6, color: rgb(0.8, 0.82, 0.86) }); y -= 17;
+  };
+  if (d.profil) {
+    section('Kurzprofil');
+    for (const l of wrap(d.profil, f, 10.5, W - 2 * M)) { need(15); text(l, M, 10.5); y -= 15; }
+    y -= 10;
+  }
+  const C1 = 118, X2 = M + C1, W2 = W - M - X2;
+  for (const sec of d.abschnitte || []) {
+    if (!sec.eintraege?.length) continue;
+    section(sec.titel);
+    for (const e of sec.eintraege) {
+      const tl = wrap(e.titel, fb, 10.5, W2), ol = wrap(e.ort, f, 10, W2);
+      need(15 * (tl.length + ol.length) + 6);
+      text(e.zeit, M, 10, f, grey);
+      for (const l of tl) { text(l, X2, 10.5, fb); y -= 14; }
+      for (const l of ol) { text(l, X2, 10, f, grey); y -= 14; }
+      for (const p of e.punkte || []) {
+        const pl = wrap(p, f, 10, W2 - 12);
+        pl.forEach((l, i) => { need(14); if (!i) page.drawCircle({ x: X2 + 3.5, y: y + 3.4, size: 1.7, color: accent }); text(l, X2 + 12, 10); y -= 14; });
+      }
+      y -= 8;
+    }
+    y -= 4;
+  }
+  if (d.kenntnisse?.length) {
+    section('Kenntnisse');
+    for (const k of d.kenntnisse) {
+      const kl = wrap(k.text, f, 10.5, W2); need(14 * kl.length + 4);
+      text(k.label, M, 10, fb, grey);
+      for (const l of kl) { text(l, X2, 10.5); y -= 14; }
+      y -= 4;
+    }
+    y -= 6;
+  }
+  if (d.interessen) {
+    section('Interessen');
+    for (const l of wrap(d.interessen, f, 10.5, W - 2 * M)) { need(14); text(l, M, 10.5); y -= 14; }
+    y -= 6;
+  }
+  need(50); y -= 20;
+  const dt = new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  text(`${d.wohnort || state.settings.ort || ''}, ${dt}`, M, 10.5); y -= 16;
+  text(d.name, M, 10.5, fb);
+  return pdf;
+}
 
 /* Lebenslauf einmal von der KI prüfen lassen */
 async function checkCV(force) {
@@ -962,7 +1154,9 @@ function showCvResult() {
     <p class="muted small">Ändere die Punkte in deiner Lebenslauf-Datei (z. B. Word), speichere sie als PDF und lade sie hier neu hoch. Die alte löschst du mit 🗑.</p>
     <div class="row"><button class="btn light" data-sheet="cv-again">Nochmal prüfen</button><button class="btn" onclick="closeSheet()">OK</button></div>`);
 }
-$('#cv-check-btn').addEventListener('click', () => checkCV(false));
+$('#cv-check-btn').addEventListener('click', () => state.cv?.data && !state.cv.done ? showCvDraft() : reworkCV(state.cv?.extra));
+$('#cv-redo-btn').addEventListener('click', () => reworkCV(state.cv?.extra));
+$('#cv-view-btn').addEventListener('click', openCvPdf);
 let letterTimer;
 $('#letter-template').addEventListener('input', e => {
   state.letterTemplate = e.target.value;
@@ -1115,7 +1309,8 @@ document.addEventListener('click', async e => {
       location.href = `mailto:${encodeURIComponent(a.email || '')}?subject=${encodeURIComponent('Nachfrage zu meiner Bewerbung als ' + berufName(jj))}&body=${encodeURIComponent(a.followup)}`;
       break;
     }
-    case 'cv-again': closeSheet(); checkCV(true); break;
+    case 'cv-again': { const x = $('#cv-extra')?.value.trim(); if (state.cv) state.cv.extra = x || state.cv.extra; reworkCV(state.cv?.extra); break; }
+    case 'cv-done': finishCv(); break;
     case 'reset-letter':
       $('#apply-letter').value = fillTemplate(state.letterTemplate, findJob(id) || a.job);
       a.letter = ''; save(); break;

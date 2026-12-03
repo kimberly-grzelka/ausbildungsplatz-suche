@@ -310,6 +310,8 @@ textarea { resize: vertical; line-height: 1.5; }
 .restore-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .letter-status { font-size: 15px; margin: 0 0 10px; line-height: 1.4; }
 .letter-details { margin-top: 10px; }
+.cv-list { margin: 6px 0 14px; padding-left: 20px; line-height: 1.45; }
+.cv-list li { margin: 3px 0; }
 .letter-details summary { color: var(--blue); font-size: 15px; cursor: pointer; padding: 4px 0; }
 .letter-details textarea { margin-top: 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }

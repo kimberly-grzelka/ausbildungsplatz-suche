@@ -36,15 +36,18 @@ let okSources = 0;
 
 /* 1. Arbeitsagentur */
 const BA_PATHS = ['pc/v4/jobs', 'pc/v4/app/jobs'];
+const UA = 'Mozilla/5.0 (compatible; Ausbildungsplatz-Suche/1.0; +https://github.com/kimberly-grzelka/ausbildungsplatz-suche)';
 async function baSearch(was) {
   const qs = new URLSearchParams({ was, wo: cfg.ort, umkreis: cfg.umkreis, angebotsart: 4, size: 100, page: 1, veroeffentlichtseit: cfg.tageZurueck });
+  const fails = [];
   for (const p of BA_PATHS) {
     const r = await fetch(`https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/${p}?${qs}`, {
-      headers: { 'X-API-Key': 'jobboerse-jobsuche', Accept: 'application/json' },
+      headers: { 'X-API-Key': 'jobboerse-jobsuche', Accept: 'application/json', 'User-Agent': UA },
     });
     if (r.ok) return r.json();
+    fails.push(`${p}: ${r.status} ${(await r.text()).slice(0, 80).replace(/\s+/g, ' ')}`);
   }
-  throw new Error('keine Antwort');
+  throw new Error(fails.join(' | '));
 }
 let baOk = 0;
 for (const was of cfg.suchbegriffe) {

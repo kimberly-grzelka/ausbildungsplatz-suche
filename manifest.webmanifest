@@ -1,6 +1,6 @@
 {
-  "name": "Mein Ausbildungsplatz",
-  "short_name": "Ausbildung",
+  "name": "Maya Azubi",
+  "short_name": "Maya Azubi",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

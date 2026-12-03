@@ -1,0 +1,31 @@
+name: Morgensuche
+
+on:
+  schedule:
+    - cron: '30 4 * * *'   # jeden Tag ca. 5:30 Uhr (Winter) bzw. 6:30 Uhr (Sommer)
+  workflow_dispatch:        # Knopf "Run workflow" zum sofortigen Suchen
+
+permissions:
+  contents: write
+
+jobs:
+  suchen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Stellen suchen
+        run: node scripts/fetch-jobs.mjs
+        env:
+          ADZUNA_APP_ID: ${{ secrets.ADZUNA_APP_ID }}
+          ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
+          JOOBLE_KEY: ${{ secrets.JOOBLE_KEY }}
+      - name: Speichern
+        run: |
+          git config user.name "Morgensuche"
+          git config user.email "actions@users.noreply.github.com"
+          git add jobs.json
+          git diff --cached --quiet || git commit -m "Neue Stellen $(date +%d.%m.%Y)"
+          git push

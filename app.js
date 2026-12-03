@@ -144,7 +144,7 @@ function renderNeu() {
       <p class="job-meta">
         <span>📍 ${esc(j.ort || '')}${j.entfernung != null ? ` (${esc(j.entfernung)} km)` : ''}</span>
         ${j.eintritt ? `<span>Start ${esc(fmtDate(j.eintritt))}</span>` : ''}
-        ${j.veroeffentlicht ? `<span>online ${esc(daysAgo(j.veroeffentlicht))}</span>` : ''}
+        ${j.veroeffentlicht && Date.now() - new Date(j.veroeffentlicht) < 60 * 864e5 ? `<span>online ${esc(daysAgo(j.veroeffentlicht))}</span>` : ''}
         ${j.source ? `<span>via ${esc(j.source)}</span>` : ''}
       </p>
       <div class="job-actions">
@@ -207,6 +207,8 @@ function renderMeine() {
         ${e.status === 'gemerkt'
           ? `<button class="btn accent" data-act="apply">Bewerbung fertig machen</button>`
           : `<button class="btn ghost" data-act="status">Status ändern</button>`}
+        ${waitDays >= 14 ? `<button class="btn tinted" data-act="followup">Nachfragen</button>` : ''}
+        ${e.status === 'gespraech' ? `<button class="btn tinted" data-act="practice">🎤 Üben</button>` : ''}
         <span class="spacer"></span>
         <button class="btn light" data-act="details">Ansehen</button>
       </div>
@@ -278,7 +280,13 @@ function berufName(j) {
     .replace(/^\s*(Ausbildung|Azubi|Auszubildende[rn]?)\s*(zum|zur|als|im|in der|-|:)?\s*/i, '')
     .replace(/\s*(Ausbildung|Ausbildungsplatz|Ausbildungsstelle)\s*$/i, '')
     .replace(/\s+/g, ' ').replace(/[\s,\-–]+$/, '').trim();
-  return t || (j.beruf || '');
+  return weiblich(t || (j.beruf || ''));
+}
+// Maya bewirbt sich als Frau: Berufsnamen in die weibliche Form bringen
+function weiblich(t) {
+  return t.replace(/Kaufmann\s*\/\s*-?\s*frau|Kaufmann\s*\/\s*Kauffrau|Kaufleute|Kaufmann/g, 'Kauffrau')
+    .replace(/(angestellte)\s*\/\s*-?r\b|(angestellte)r\b/g, '$1$2')
+    .replace(/\s*-\s*(Büromanagement)/, ' für $1').replace(/\s+/g, ' ').trim();
 }
 const findEmail = t => ((t || '').match(/[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}/i) || [''])[0];
 function fillTemplate(tpl, j) {
@@ -317,16 +325,30 @@ async function showApply(id) {
     <label class="field">E-Mail der Firma (steht meist in der Anzeige)
       <input id="apply-email" type="email" inputmode="email" value="${esc(a.email || j.email || findEmail(j.beschreibung))}" placeholder="bewerbung@firma.de">
     </label>
+    <label class="field">So sieht deine E-Mail aus (die PDF hängt automatisch dran)
+      <textarea id="apply-mail" rows="8">${esc(a.mail || defaultMail(j))}</textarea>
+    </label>
     <button class="btn accent wide" data-sheet="build" data-id="${esc(id)}" id="btn-build">📎 Bewerbungsmappe erstellen und senden</button>
     <p class="muted small">Danach öffnet sich das Teilen-Menü: „Mail“ antippen, ins Feld „An“ tippen und einfügen (die Adresse ist schon kopiert), senden. Gibt es nur ein Online-Formular, dort die PDF hochladen.</p>
     <button class="btn ghost wide" data-sheet="mark-sent" data-id="${esc(id)}">✓ Ich habe abgeschickt</button>
   `);
   $('#apply-letter').addEventListener('input', e => { a.letter = e.target.value; save(); });
   $('#apply-email').addEventListener('input', e => { a.email = e.target.value.trim(); save(); });
+  $('#apply-mail').addEventListener('input', e => { a.mail = e.target.value; save(); });
   // KI passt das Anschreiben beim ersten Öffnen automatisch an diese Firma an
   if (hasKey && state.letterTemplate && !a.aiDone) runAI(id);
 }
 
+function defaultMail(j) {
+  return `Sehr geehrte Damen und Herren,
+
+anbei sende ich Ihnen meine Bewerbung um einen Ausbildungsplatz als ${berufName(j)} bei ${j.arbeitgeber || 'Ihnen'}. Im Anhang finden Sie mein Anschreiben, meinen Lebenslauf und meine Zeugnisse.
+
+Über eine Einladung zu einem Gespräch freue ich mich sehr.
+
+Mit freundlichen Grüßen
+${state.settings.name || ''}`.trim();
+}
 const kindLabel = k => ({ lebenslauf: 'Lebenslauf', zeugnis: 'Zeugnis', sonstiges: 'Sonstiges' }[k] || k);
 
 function aiPrompt(j, letter) {
@@ -348,7 +370,7 @@ Regeln:
 - Erfinde keine Fakten, Noten, Praktika oder Erfahrungen. Nutze nur, was im Anschreiben steht.
 - Nenne Firma und Ausbildungsberuf richtig und erkläre kurz und ehrlich, warum genau diese Ausbildung passt.
 - Maximal eine Seite. Keine Gedankenstriche.
-- Gib nur den fertigen Text des Anschreibens aus, ohne Erklärungen.`;
+- Das Anschreiben enthält nur den fertigen Brieftext, ohne Erklärungen.`;
 }
 
 /* Google-KI (Gemini). parts: [{text}] oder [{inline_data:{mime_type,data}}] */
@@ -386,10 +408,16 @@ async function runAI(id) {
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> KI schreibt dein Anschreiben …'; }
   if (ta) ta.style.opacity = .5;
   try {
-    const text = await gemini([{ text: aiPrompt(j, ta ? ta.value : '') }], { temperature: 0.6 });
-    const clean = text.replace(/\s*[–—]\s*/g, ', ');
-    a.letter = clean; a.aiDone = true; save();
+    const out = await gemini([{ text: aiPrompt(j, ta ? ta.value : '') + `
+
+Schreibe zusätzlich eine kurze, freundliche E-Mail (3 bis 5 Sätze) in ihrem Stil, mit der sie die Bewerbung als PDF im Anhang verschickt. Mit Anrede, Hinweis auf den Anhang und Grußformel mit ihrem Namen (aus dem Anschreiben).
+Antworte als JSON: {"anschreiben": "...", "mail": "..."}` }], { json: true, temperature: 0.6 });
+    const fix = t => String(t || '').replace(/\s*[–—]\s*/g, ', ').trim();
+    const clean = fix(out.anschreiben);
+    if (!clean) throw new Error('Leere Antwort');
+    a.letter = clean; a.mail = fix(out.mail) || a.mail; a.aiDone = true; save();
     if (ta && document.body.contains(ta)) ta.value = clean;
+    const mt = $('#apply-mail'); if (mt && document.body.contains(mt) && a.mail) mt.value = a.mail;
     toast('Fertig! Bitte einmal durchlesen.');
   } catch (e) {
     toast('KI hat nicht geklappt: ' + e.message, 5000);
@@ -397,6 +425,48 @@ async function runAI(id) {
     if (ta) ta.style.opacity = 1;
     if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = '✨ Nochmal neu schreiben'; }
   }
+}
+
+/* Nachfass-Mail nach 14 Tagen ohne Antwort */
+async function showFollowup(id) {
+  const a = state.apps[id]; const j = findJob(id) || a.job;
+  const name = state.settings.name || '';
+  const text = a.followup || `Sehr geehrte Damen und Herren,
+
+am ${fmtDate(a.date)} habe ich mich bei Ihnen um einen Ausbildungsplatz als ${berufName(j)} beworben. Ich interessiere mich weiterhin sehr für die Ausbildung bei ${j.arbeitgeber} und wollte freundlich nachfragen, ob Sie meine Unterlagen erhalten haben und wie der aktuelle Stand ist.
+
+Vielen Dank und freundliche Grüße
+${name}`;
+  openSheet(`<h2>Freundlich nachfragen</h2>
+    <p class="muted">Nach 2 Wochen ohne Antwort ist das ganz normal und zeigt Interesse.</p>
+    <label class="field">An<input id="fu-to" type="email" value="${esc(a.email || j.email || '')}" placeholder="bewerbung@firma.de"></label>
+    <textarea id="fu-text" rows="10">${esc(text)}</textarea>
+    <button class="btn wide" data-sheet="fu-send" data-id="${esc(id)}">✉️ In Mail öffnen und senden</button>`);
+  if (!a.followup && state.settings.geminiKey) {
+    try {
+      const t = await gemini([{ text: `Schreibe eine kurze, höfliche Nachfrage-E-Mail (max. 5 Sätze) einer Bewerberin für einen Ausbildungsplatz als ${berufName(j)} bei ${j.arbeitgeber}. Beworben am ${fmtDate(a.date)}. Im Stil dieses Anschreibens:\n«${(state.letterTemplate || '').slice(0, 1500)}»\nKeine Gedankenstriche. Nur den E-Mail-Text mit Anrede und Gruß${name ? ' (Name: ' + name + ')' : ''}.` }], { temperature: 0.5 });
+      a.followup = t.replace(/\s*[–—]\s*/g, ', '); save();
+      const ta = $('#fu-text'); if (ta) ta.value = a.followup;
+    } catch {}
+  }
+}
+
+/* Vorstellungsgespräch üben */
+async function showPractice(id) {
+  const a = state.apps[id]; const j = findJob(id) || a.job;
+  if (a.practice) return openSheet(`<h2>🎤 Gespräch üben</h2><p class="muted">${esc(j.arbeitgeber)}</p><div class="card" style="white-space:pre-line">${esc(a.practice)}</div>
+    <p class="muted small">Tipp: Lies die Fragen und antworte laut, am besten mit jemandem zusammen.</p><button class="btn wide" onclick="closeSheet()">Fertig</button>`);
+  if (!state.settings.geminiKey) return noAiSheet();
+  openSheet(`<h2>🎤 Gespräch üben</h2><p class="upload-status"><span class="spinner dark"></span> Die KI bereitet typische Fragen vor …</p>`);
+  try {
+    a.practice = (await gemini([{ text: `Eine junge Frau hat ein Vorstellungsgespräch für eine Ausbildung als ${berufName(j)} bei ${j.arbeitgeber} in ${j.ort || ''}. ${j.beschreibung ? 'Aus der Anzeige: ' + j.beschreibung.slice(0, 800) : ''}
+Ihr Anschreiben: «${(a.letter || state.letterTemplate || '').slice(0, 1500)}»
+Schreibe auf Deutsch, einfach und ermutigend, ohne Gedankenstriche und ohne Markdown-Zeichen wie Sternchen:
+1. Die 8 wahrscheinlichsten Fragen, jeweils mit einem kurzen Tipp, wie sie gut antwortet (passend zu ihrem Anschreiben, nichts erfinden).
+2. 3 gute Fragen, die sie selbst stellen kann.
+3. 3 kurze Tipps für den Tag (Kleidung, Pünktlichkeit, Unterlagen).` }], { temperature: 0.5 })).replace(/\s*[–—]\s*/g, ', ');
+    save(); showPractice(id);
+  } catch (e) { toast('KI hat nicht geklappt: ' + e.message, 5000); closeSheet(); }
 }
 
 /* PDF bauen */
@@ -460,12 +530,12 @@ async function buildPdf(id) {
     const blob = new Blob([await out.save()], { type: 'application/pdf' });
     const file = new File([blob], filename, { type: 'application/pdf' });
     const beruf = berufName(j);
-    const mailText = `Sehr geehrte Damen und Herren,\n\nanbei sende ich Ihnen meine Bewerbung um einen Ausbildungsplatz als ${beruf}.\n\nÜber eine Rückmeldung freue ich mich sehr.\n\nMit freundlichen Grüßen\n${state.settings.name || ''}`;
+    const mailText = ($('#apply-mail')?.value || '').trim() || defaultMail(j);
     const email = ($('#apply-email')?.value || '').trim();
     if (email) { try { await navigator.clipboard.writeText(email); } catch {} }
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       try {
-        await navigator.share({ files: [file], title: `Bewerbung als ${beruf}`, text: mailText });
+        await navigator.share({ files: [file], title: `Bewerbung um einen Ausbildungsplatz als ${beruf}${state.settings.name ? ', ' + state.settings.name : ''}`, text: mailText });
         askSent(id);
       } catch (e) { if (e.name !== 'AbortError') downloadBlob(blob, filename); }
     } else {
@@ -565,23 +635,72 @@ async function sortDocs() {
   for (let i = 0; i < docs.length; i++) { docs[i].order = i; await DB.put(docs[i]); }
 }
 
-$('#upload-input').addEventListener('change', async e => {
-  const files = [...e.target.files]; e.target.value = '';
+/* Word-Datei (.docx) ohne Zusatzprogramm lesen: ZIP öffnen, word/document.xml entpacken */
+async function docxToText(blob) {
+  const buf = new Uint8Array(await blob.arrayBuffer()); const dv = new DataView(buf.buffer);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('keine Word-Datei');
+  let p = dv.getUint32(eocd + 16, true); const n = dv.getUint16(eocd + 10, true);
+  for (let k = 0; k < n; k++) {
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const fnl = dv.getUint16(p + 28, true), exl = dv.getUint16(p + 30, true), cml = dv.getUint16(p + 32, true);
+    const local = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + fnl));
+    if (name === 'word/document.xml') {
+      const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+      let data = buf.subarray(start, start + csize);
+      if (method === 8) data = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      const xml = new TextDecoder().decode(data);
+      return xml.replace(/<w:tab\/>/g, ' ').replace(/<w:br\/>/g, '\n').replace(/<\/w:p>/g, '\n')
+        .replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+        .replace(/\n{3,}/g, '\n\n').trim();
+    }
+    p += 46 + fnl + exl + cml;
+  }
+  throw new Error('Text nicht gefunden');
+}
+const isDocx = f => /\.docx$/i.test(f.name) || /wordprocessingml/.test(f.type);
+
+async function setLetterFromText(text) {
+  let t = text;
+  if (state.settings.geminiKey) {
+    try {
+      t = await gemini([{ text: `Hier ist ein Bewerbungsanschreiben. Gib es fast unverändert zurück, nur: ersetze den Namen der Firma durch [Firma] und den Ausbildungsberuf durch [Beruf]. Keine Gedankenstriche. Nur den Text ausgeben.\n\n${text}` }], { temperature: 0.1 });
+    } catch {}
+  }
+  state.letterTemplate = t.replace(/\s*[–—]\s*/g, ', '); save();
+}
+
+async function handleFiles(files, forceKind) {
   if (!files.length) return;
   const status = $('#upload-status');
   let done = 0;
   for (const f of files) {
-    status.innerHTML = `<span class="spinner dark"></span> ${state.settings.geminiKey ? 'KI sortiert' : 'Speichere'} ${++done} von ${files.length} …`;
-    const doc = { id: crypto.randomUUID(), name: f.name, type: f.type, size: f.size, kind: guessKind(f.name), blob: f, include: true, order: 999 };
+    status.innerHTML = `<span class="spinner dark"></span> ${state.settings.geminiKey ? 'KI liest und sortiert' : 'Speichere'} ${++done} von ${files.length} …`;
+    const doc = { id: crypto.randomUUID(), name: f.name, type: f.type, size: f.size, kind: forceKind || guessKind(f.name), blob: f, include: true, order: 999 };
     try {
-      const ai = await classifyWithAI(doc);
-      if (ai) {
-        if (KINDS[ai.art]) doc.kind = ai.art;
-        if (ai.titel) doc.titel = String(ai.titel).slice(0, 80);
-        if (ai.datum) doc.datum = String(ai.datum).slice(0, 10);
-        if (ai.art === 'anschreiben' && ai.text && !state.letterTemplate.trim()) {
-          state.letterTemplate = String(ai.text).replace(/\s*[–—]\s*/g, ', '); save();
-          toast('Dein Anschreiben wurde als Vorlage übernommen ✓', 4000);
+      if (isDocx(f)) {
+        const text = await docxToText(f);
+        if (forceKind === 'anschreiben' || (/sehr geehrte|bewerbung um|hiermit bewerbe/i.test(text) && !/lebenslauf/i.test(text.slice(0, 200)))) {
+          doc.kind = 'anschreiben';
+          if (forceKind || !state.letterTemplate.trim()) { await setLetterFromText(text); toast('Dein Anschreiben ist jetzt die Vorlage ✓', 4000); }
+        } else {
+          toast('Word-Dateien kann die Mappe nicht einbauen. Bitte diese Datei als PDF speichern und neu hochladen.', 6000);
+        }
+        doc.include = false; doc.titel = KINDS[doc.kind] + ' (Word)';
+      } else {
+        const ai = await classifyWithAI(doc);
+        if (ai) {
+          if (KINDS[ai.art] && !forceKind) doc.kind = ai.art;
+          if (ai.titel) doc.titel = String(ai.titel).slice(0, 80);
+          if (ai.datum) doc.datum = String(ai.datum).slice(0, 10);
+          if (doc.kind === 'anschreiben' && ai.text && (forceKind || !state.letterTemplate.trim())) {
+            state.letterTemplate = String(ai.text).replace(/\s*[–—]\s*/g, ', '); save();
+            toast('Dein Anschreiben ist jetzt die Vorlage ✓', 4000);
+          }
+        } else if (doc.kind === 'anschreiben') {
+          toast('Gespeichert. Den Text aus PDF oder Foto liest die KI, sobald sie eingerichtet ist.', 6000);
         }
       }
     } catch (err) { console.warn(err); }
@@ -592,6 +711,12 @@ $('#upload-input').addEventListener('change', async e => {
   await sortDocs();
   status.textContent = 'Fertig sortiert ✓ Reihenfolge in der Mappe: Anschreiben, Lebenslauf, Zeugnisse (neueste zuerst), Bescheinigungen.';
   renderDocs();
+}
+$('#upload-input').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; handleFiles(f); });
+$('#letter-upload').addEventListener('change', e => {
+  const f = [...e.target.files]; e.target.value = '';
+  if (f.length && state.letterTemplate.trim() && !confirm('Dein bisheriges Anschreiben wird ersetzt. Okay?')) return;
+  handleFiles(f, 'anschreiben');
 });
 
 async function normalizeOrder() {
@@ -749,6 +874,8 @@ document.addEventListener('click', async e => {
     if (act.dataset.act === 'details') showDetails(id);
     if (act.dataset.act === 'apply') showApply(id);
     if (act.dataset.act === 'status') showStatus(id);
+    if (act.dataset.act === 'followup') showFollowup(id);
+    if (act.dataset.act === 'practice') showPractice(id);
     return;
   }
 
@@ -768,6 +895,12 @@ document.addEventListener('click', async e => {
       if (!confirm('Aus „Meine“ entfernen?')) return;
       delete state.apps[id]; state.rated[id] = 'minus'; save(); closeSheet(); renderAll(); break;
     case 'ai': runAI(id); break;
+    case 'fu-send': {
+      a.followup = $('#fu-text').value; a.email = $('#fu-to').value.trim() || a.email; save();
+      const jj = findJob(id) || a.job;
+      location.href = `mailto:${encodeURIComponent(a.email || '')}?subject=${encodeURIComponent('Nachfrage zu meiner Bewerbung als ' + berufName(jj))}&body=${encodeURIComponent(a.followup)}`;
+      break;
+    }
     case 'cv-again': closeSheet(); checkCV(true); break;
     case 'reset-letter':
       $('#apply-letter').value = fillTemplate(state.letterTemplate, findJob(id) || a.job);

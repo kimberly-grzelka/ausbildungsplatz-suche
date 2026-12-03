@@ -59,7 +59,7 @@
   <!-- UNTERLAGEN -->
   <section id="view-docs" class="view">
     <label class="upload-tile">
-      <input type="file" id="upload-input" accept="application/pdf,image/*" multiple hidden>
+      <input type="file" id="upload-input" accept="application/pdf,image/*,.docx" multiple hidden>
       <span class="upload-plus">+</span>
       <span class="upload-text">
         <b>Unterlagen hinzufügen</b>
@@ -78,10 +78,14 @@
       <button class="btn tinted wide" id="cv-check-btn">✨ Lebenslauf von der KI prüfen lassen</button>
     </div>
 
-    <h2 class="section-title">Dein Anschreiben (Vorlage)</h2>
+    <h2 class="section-title">Dein Anschreiben</h2>
     <div class="group pad">
-      <p class="footnote" style="margin:0 0 8px">Wird automatisch aus deinem hochgeladenen Anschreiben übernommen. Die KI macht daraus für jede Firma ein passendes.</p>
-      <textarea id="letter-template" rows="10" placeholder="Hier steht dein Anschreiben, sobald du es hochlädst. Du kannst es auch einfach hier einfügen."></textarea>
+      <label class="btn tinted wide" style="margin-top:0">
+        <input type="file" id="letter-upload" accept="application/pdf,image/*,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+        📄 Anschreiben hochladen
+      </label>
+      <p class="footnote" style="margin:4px 0 8px">PDF, Foto oder Word-Datei aus „Dateien“. Der Text erscheint dann hier. Die KI macht daraus für jede Firma ein passendes Anschreiben.</p>
+      <textarea id="letter-template" rows="10" placeholder="Hier erscheint dein Anschreiben nach dem Hochladen. Du kannst es auch einfach hier hineinkopieren."></textarea>
       <p class="footnote" id="letter-saved"></p>
     </div>
   </section>

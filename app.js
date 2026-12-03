@@ -708,7 +708,9 @@ function showSettings() {
     </label>
     <p class="muted small">Holen auf <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> (mit Google-Konto anmelden, „API-Schlüssel erstellen“). Der Schlüssel bleibt nur auf diesem Gerät.</p>
     <button class="btn wide" data-sheet="save-settings">Speichern</button>
-    <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+    ${s.geminiKey ? `<button class="btn tinted wide" data-sheet="share-setup">📲 KI-Link für ein anderes Handy</button>
+    <p class="muted small">Schick diesen Link an Maya. Einmal auf ihrem Handy öffnen, dann ist die KI dort eingerichtet.</p>` : ''}
+    <hr style="border:0;border-top:0.5px solid var(--sep);margin:18px 0">
     <h3>Sicherung</h3>
     <p class="muted small">Speichert deine Bewerbungen, Notizen und das Anschreiben als Datei (ohne Zeugnisse). Gut vor einem Handywechsel.</p>
     <div class="row">
@@ -790,6 +792,13 @@ document.addEventListener('click', async e => {
         umkreis: +$('#s-km').value || 30, geminiKey: $('#s-key').value.trim(),
       });
       save(); closeSheet(); renderAll(); toast('Gespeichert'); break;
+    case 'share-setup': {
+      const url = location.origin + location.pathname + '#ki=' + state.settings.geminiKey;
+      const text = 'Öffne diesen Link einmal auf deinem Handy, dann ist die KI in deiner Ausbildungs-App eingerichtet:';
+      if (navigator.share) { try { await navigator.share({ title: 'Ausbildungs-App einrichten', text, url }); } catch {} }
+      else { try { await navigator.clipboard.writeText(url); toast('Link kopiert. Schick ihn an Maya (z. B. per WhatsApp).', 4000); } catch { prompt('Diesen Link an Maya schicken:', url); } }
+      break;
+    }
     case 'export': {
       const { settings, ...rest } = state;
       const data = { ...rest, settings: { ...settings, geminiKey: '' } };

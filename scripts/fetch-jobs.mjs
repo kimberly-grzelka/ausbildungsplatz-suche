@@ -167,7 +167,7 @@ const jobs = [...found.values()].map(({ _dup, ...j }) => {
 });
 
 /* Details nachladen: Anzeigentext (für die KI) und E-Mail-Adresse für die Bewerbung.
-   Nur für Stellen, bei denen das noch nie versucht wurde, max. 80 pro Morgen. */
+   Nur für Stellen, bei denen das noch nie versucht wurde, max. 250 pro Morgen. */
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const BAD_MAIL = /(noreply|no-reply|datenschutz|privacy|example|sentry|wix|\.png|\.jpg|arbeitsagentur\.de)/i;
 const pickEmail = text => (String(text).match(EMAIL_RE) || []).find(m => !BAD_MAIL.test(m)) || '';
@@ -180,7 +180,7 @@ async function getText(url, opts = {}) {
 }
 let tried = 0, mails = 0;
 for (const j of jobs) {
-  if (j._detailTried || tried >= 80) continue;
+  if (j._detailTried || tried >= 250) continue;
   j._detailTried = true; tried++;
   if (j.source === 'Arbeitsagentur') {
     const ref = j.id.replace(/^ba-/, '');

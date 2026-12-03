@@ -108,7 +108,7 @@ async function loadJobs() {
     toast('Offline: zeige die zuletzt geladenen Stellen');
   }
   const when = meta.updatedAt ? `Gesucht am ${fmtDate(meta.updatedAt)}, ${new Date(meta.updatedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : 'Noch keine Morgensuche gelaufen';
-  $('#updated').textContent = when + (meta.ort ? ` · rund um ${state.settings.ort || meta.ort}, ${meta.umkreis} km` : '');
+  $('#updated').textContent = when + (meta.ort ? ` · rund um ${state.settings.ort || meta.ort}, ${Math.min(+state.settings.umkreis || 25, meta.umkreis || 50)} km` : '');
   renderAll();
 }
 
@@ -116,10 +116,12 @@ async function loadJobs() {
 function renderNeu() {
   const q = $('#search').value.trim().toLowerCase();
   const nf = state.neuFilter || 'alle';
+  const km = +state.settings.umkreis || 25;
+  const J = jobs.filter(j => j.entfernung == null || j.entfernung <= km);
   const newestDay = meta.updatedAt ? meta.updatedAt.slice(0, 10) : '';
   const isNewJob = j => j.firstSeen && newestDay && j.firstSeen >= newestDay;
-  const unrated = jobs.filter(j => !state.rated[j.id]);
-  const gone = jobs.filter(j => state.rated[j.id] === 'minus');
+  const unrated = J.filter(j => !state.rated[j.id]);
+  const gone = J.filter(j => state.rated[j.id] === 'minus');
   const merk = Object.keys(state.apps).length;
   $('#neu-filter').innerHTML = [
     ['alle', `Alle<span class="cnt">${unrated.length}</span>`],
@@ -133,9 +135,9 @@ function renderNeu() {
     .sort((a, b) => (b.firstSeen || '').localeCompare(a.firstSeen || '') || (a.entfernung ?? 999) - (b.entfernung ?? 999));
   const newest = meta.updatedAt ? meta.updatedAt.slice(0, 10) : '';
   const badge = $('#badge-neu');
-  const cnt = jobs.filter(j => !state.rated[j.id]).length;
+  const cnt = J.filter(j => !state.rated[j.id]).length;
   badge.hidden = !cnt; badge.textContent = cnt > 99 ? '99+' : cnt;
-  const newCnt = jobs.filter(j => !state.rated[j.id] && j.firstSeen && newest && j.firstSeen >= newest).length;
+  const newCnt = J.filter(j => !state.rated[j.id] && j.firstSeen && newest && j.firstSeen >= newest).length;
   $('#hero-num').textContent = newCnt || cnt;
   $('#hero-label').textContent = newCnt ? (newCnt === 1 ? 'neue Stelle heute' : 'neue Stellen heute') : (cnt === 1 ? 'Stelle wartet auf dich' : 'Stellen warten auf dich');
 
@@ -398,7 +400,7 @@ async function showApply(id) {
     <p class="muted small">${hasKey ? 'Die KI mischt dein Anschreiben mit der Stelle, in deinem Stil, ohne etwas zu erfinden. Lies es einmal durch.' : 'Die KI ist noch nicht eingerichtet. Du kannst den Text hier selbst ändern.'}</p>
 
     <div class="step"><span class="step-num">2</span><h3>Mappe zusammenstellen</h3></div>
-    ${docs.length ? `<p class="muted small">Das kommt in die PDF (Reihenfolge änderst du unter „Unterlagen“):</p>
+    ${docs.length ? `<p class="muted small">Das kommt in die PDF (in der richtigen Reihenfolge):</p>
       <ul class="doc-list">${docs.map(d => `<li><input type="checkbox" class="apply-doc" value="${esc(d.id)}" ${d.include !== false ? 'checked' : ''}>
         <span class="doc-name">${esc(d.titel || d.name)}<span class="doc-kind">${esc(kindLabel(d.kind))}</span></span></li>`).join('')}</ul>`
       : `<p class="hint">Noch keine Dateien. Lade unter „Unterlagen“ Lebenslauf und Zeugnisse hoch.</p>`}
@@ -715,8 +717,6 @@ async function renderDocs() {
       <span class="doc-name">${esc(d.titel || d.name)}
         <select data-doc="kind" class="doc-kind-select">${Object.entries(KINDS).map(([k, l]) => `<option value="${k}" ${d.kind === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
       </span>
-      <button data-doc="up" ${i === 0 ? 'disabled' : ''} aria-label="Nach oben">↑</button>
-      <button data-doc="down" ${i === docs.length - 1 ? 'disabled' : ''} aria-label="Nach unten">↓</button>
       <button data-doc="del" aria-label="Löschen">🗑</button>
     </li>`).join('') : '<li class="muted">Noch nichts hochgeladen.</li>';
   const cv = all.find(d => d.kind === 'lebenslauf');
@@ -883,6 +883,7 @@ async function setPhoto(doc) {
   // nur ein Foto behalten: ältere Fotos löschen
   for (const d of await DB.all()) if (d.kind === 'foto' && d.id !== doc.id) await DB.del(d.id);
   state.usePhoto = true; state.photoCheck = null; save();
+  if (state.cv?.done) setTimeout(() => toast('Dein Lebenslauf hat jetzt automatisch das neue Foto ✓', 4000), 1500);
   checkPhoto(doc);
 }
 async function checkPhoto(doc, show) {
@@ -1009,6 +1010,22 @@ async function finishCv() {
   const gen = all.find(d => d.generated); if (gen) { gen.include = true; await DB.put(gen); }
   state.cv.done = true; state.cv.date = today(); save();
   closeSheet(); renderDocs(); toast('Lebenslauf ist fertig ✓ Ab jetzt kommt er automatisch in jede Mappe.', 4500);
+}
+
+/* Neues aus dem Leben in den fertigen Lebenslauf einbauen */
+async function updateCV(news) {
+  if (!state.settings.geminiKey) return noAiSheet();
+  openSheet(`<h2>Dein Lebenslauf</h2><p><span class="spinner dark"></span> Die KI baut das Neue ein …</p>`);
+  try {
+    const data = await gemini([{ text: `Hier ist ein fertiger Lebenslauf als JSON:
+${JSON.stringify({ ...state.cv.data, aenderungen: undefined, fehlt: undefined })}
+Die Bewerberin schreibt, was sich geändert hat: «${news.slice(0, 2000)}»
+Baue das passend ein (richtiger Abschnitt, Datumsformat "MM/JJJJ bis MM/JJJJ", kurze Stichpunkte, Büro-Fachbegriffe nur wenn belegt). Ändere sonst nichts. Erfinde nichts. Keine Gedankenstriche, keine Emojis.
+Heute ist ${today()}.
+Antworte mit dem kompletten JSON in gleicher Form, dazu "aenderungen": [was du geändert hast] und "fehlt": [nur wenn etwas Wichtiges unklar ist, z. B. ein fehlendes Datum].` }], { json: true, temperature: 0.2 });
+    state.cv = { ...state.cv, data, done: false }; save();
+    showCvDraft(); renderDocs();
+  } catch (e) { closeSheet(); toast('KI hat nicht geklappt: ' + e.message, 5000); }
 }
 
 /* Foto aus dem alten Lebenslauf ausschneiden (PDF wird dafür kurz als Bild gezeichnet) */
@@ -1155,7 +1172,12 @@ function showCvResult() {
     <div class="row"><button class="btn light" data-sheet="cv-again">Nochmal prüfen</button><button class="btn" onclick="closeSheet()">OK</button></div>`);
 }
 $('#cv-check-btn').addEventListener('click', () => state.cv?.data && !state.cv.done ? showCvDraft() : reworkCV(state.cv?.extra));
-$('#cv-redo-btn').addEventListener('click', () => reworkCV(state.cv?.extra));
+$('#cv-redo-btn').addEventListener('click', () => {
+  openSheet(`<h2>Etwas Neues im Lebenslauf?</h2>
+    <p>Schreib einfach auf, was sich geändert hat, so wie du es sagen würdest. Die KI macht daraus einen richtigen Eintrag im Lebenslauf.</p>
+    <textarea id="cv-news" rows="5" placeholder="z. B. Ich habe im Januar zwei Wochen Praktikum beim Steuerbüro Müller gemacht, da habe ich Rechnungen sortiert und am Empfang geholfen."></textarea>
+    <button class="btn wide" data-sheet="cv-news">✨ In den Lebenslauf einbauen</button>`);
+});
 $('#cv-view-btn').addEventListener('click', openCvPdf);
 let letterTimer;
 $('#letter-template').addEventListener('input', e => {
@@ -1231,16 +1253,18 @@ function showSettings() {
     <h2>Einstellungen</h2>
     <label class="field">Dein Vorname und Nachname (für den Dateinamen)<input id="s-name" value="${esc(s.name)}"></label>
     <label class="field">Wohnort oder PLZ (für die Portal-Links)<input id="s-ort" value="${esc(s.ort)}"></label>
-    <label class="field">Umkreis in km<input id="s-km" type="number" inputmode="numeric" value="${esc(s.umkreis)}"></label>
+    <label class="field">Umkreis
+      <select id="s-km">${[10, 15, 20, 25, 30, 40, 50].map(k => `<option value="${k}" ${+s.umkreis === k ? 'selected' : ''}>${k} km</option>`).join('')}</select>
+    </label>
     <p class="muted small">${s.geminiKey ? '✓ Die KI ist eingerichtet. Du musst hier nichts weiter machen.' : 'Die KI ist noch nicht eingerichtet.'}</p>
     <button class="btn wide" data-sheet="save-settings">Speichern</button>
+    ${s.geminiKey ? `<button class="btn tinted wide" data-sheet="share-setup">📲 App auf einem anderen Handy einrichten</button>
+    <p class="muted small">Schickt einen Link per Nachrichten oder WhatsApp. Wer ihn öffnet, hat die App mit KI und Namen fertig eingerichtet.</p>` : ''}
     <details class="advanced">
       <summary>Technik (nicht nötig)</summary>
       <label class="field">Google-KI-Schlüssel
         <input id="s-key" type="password" autocomplete="off" value="${esc(s.geminiKey)}" placeholder="AIza…">
       </label>
-      ${s.geminiKey ? `<button class="btn tinted wide" data-sheet="share-setup">📲 Einrichtungs-Link teilen</button>
-      <p class="muted small">Richtet die App mit KI und Namen auf einem anderen Handy ein.</p>` : ''}
       <p class="muted small" style="margin-top:14px">Sicherung: speichert Bewerbungen, Notizen und Anschreiben als Datei. Nur bei einem neuen Handy nötig.</p>
       <div class="row">
         <button class="btn light" data-sheet="export">Sicherung speichern</button>
@@ -1311,6 +1335,7 @@ document.addEventListener('click', async e => {
     }
     case 'cv-again': { const x = $('#cv-extra')?.value.trim(); if (state.cv) state.cv.extra = x || state.cv.extra; reworkCV(state.cv?.extra); break; }
     case 'cv-done': finishCv(); break;
+    case 'cv-news': { const t = $('#cv-news').value.trim(); if (!t) return toast('Schreib erst kurz, was neu ist'); updateCV(t); break; }
     case 'reset-letter':
       $('#apply-letter').value = fillTemplate(state.letterTemplate, findJob(id) || a.job);
       a.letter = ''; save(); break;
@@ -1331,14 +1356,14 @@ document.addEventListener('click', async e => {
     case 'save-settings':
       Object.assign(state.settings, {
         name: $('#s-name').value.trim(), ort: $('#s-ort').value.trim(),
-        umkreis: +$('#s-km').value || 30, geminiKey: $('#s-key').value.trim(),
+        umkreis: +$('#s-km').value || 25, geminiKey: $('#s-key').value.trim(),
       });
       save(); closeSheet(); renderAll(); toast('Gespeichert'); break;
     case 'share-setup': {
       const url = location.origin + location.pathname + '#ki=' + state.settings.geminiKey + (state.settings.name ? '&name=' + encodeURIComponent(state.settings.name) : '');
-      const text = 'Öffne diesen Link einmal auf deinem Handy, dann ist die KI in deiner Ausbildungs-App eingerichtet:';
+      const text = 'Hier ist deine Ausbildungs-App 🎓 Öffne den Link in Safari, tippe unten auf Teilen und dann auf „Zum Home-Bildschirm“. Alles ist schon eingerichtet:';
       if (navigator.share) { try { await navigator.share({ title: 'Ausbildungs-App einrichten', text, url }); } catch {} }
-      else { try { await navigator.clipboard.writeText(url); toast('Link kopiert. Schick ihn an Maya (z. B. per WhatsApp).', 4000); } catch { prompt('Diesen Link an Maya schicken:', url); } }
+      else { try { await navigator.clipboard.writeText(url); toast('Link kopiert. Jetzt in WhatsApp oder Nachrichten einfügen (Cmd + V).', 5000); } catch { prompt('Diesen Link an Maya schicken:', url); } }
       break;
     }
     case 'export': {

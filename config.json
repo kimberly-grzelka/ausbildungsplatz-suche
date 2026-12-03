@@ -1,6 +1,6 @@
 {
   "ort": "41352",
-  "umkreis": 25,
+  "umkreis": 50,
   "tageZurueck": 30,
   "suchbegriffe": [
     "Kaufmann für Büromanagement",
@@ -22,6 +22,33 @@
     "Justizfachangestellte",
     "Kaufmann für IT-System-Management"
   ],
-  "bueroWoerter": ["büro", "kauf", "verwaltung", "fachangestellt", "office", "sekretär", "assistenz", "personal", "steuer", "rechtsanwalt", "notar", "versicherung", "bank", "spedition", "immobilien", "dialogmarketing", "sachbearbeit"],
-  "ausschliessen": ["pflege", "koch", "friseur", "elektron", "mechatron", "zahnmedizin", "einzelhandel", "verkäufer"]
+  "bueroWoerter": [
+    "büro",
+    "kauf",
+    "verwaltung",
+    "fachangestellt",
+    "office",
+    "sekretär",
+    "assistenz",
+    "personal",
+    "steuer",
+    "rechtsanwalt",
+    "notar",
+    "versicherung",
+    "bank",
+    "spedition",
+    "immobilien",
+    "dialogmarketing",
+    "sachbearbeit"
+  ],
+  "ausschliessen": [
+    "pflege",
+    "koch",
+    "friseur",
+    "elektron",
+    "mechatron",
+    "zahnmedizin",
+    "einzelhandel",
+    "verkäufer"
+  ]
 }

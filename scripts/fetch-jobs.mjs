@@ -37,8 +37,8 @@ let okSources = 0;
 /* 1. Arbeitsagentur */
 const BA_PATHS = ['pc/v6/jobs', 'pc/v4/jobs', 'pc/v4/app/jobs'];
 const UA = 'Mozilla/5.0 (compatible; Ausbildungsplatz-Suche/1.0; +https://github.com/kimberly-grzelka/ausbildungsplatz-suche)';
-async function baSearch(was) {
-  const qs = new URLSearchParams({ was, wo: cfg.ort, umkreis: cfg.umkreis, angebotsart: 4, size: 100, page: 1, veroeffentlichtseit: cfg.tageZurueck });
+async function baSearch(was, page = 1) {
+  const qs = new URLSearchParams({ was, wo: cfg.ort, umkreis: cfg.umkreis, angebotsart: 4, size: 100, page, veroeffentlichtseit: cfg.tageZurueck });
   const fails = [];
   for (const p of BA_PATHS) {
     const r = await fetch(`https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/${p}?${qs}`, {
@@ -52,8 +52,15 @@ async function baSearch(was) {
 let baOk = 0;
 for (const was of cfg.suchbegriffe) {
   try {
-    const data = await baSearch(was);
-    const list = data.stellenangebote || data.ergebnisliste || [];
+    // Mehrere Seiten holen, sonst fehlen bei großem Umkreis Stellen (max. 100 pro Seite)
+    let list = [], data = {};
+    for (let page = 1; page <= 8; page++) {
+      data = await baSearch(was, page);
+      const part = data.stellenangebote || data.ergebnisliste || [];
+      list = list.concat(part);
+      if (part.length < 100) break;
+      await new Promise(r => setTimeout(r, 300));
+    }
     for (const s of list) {
       const ref = s.refnr || s.referenznummer;
       if (!ref) continue;

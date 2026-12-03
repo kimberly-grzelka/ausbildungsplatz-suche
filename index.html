@@ -35,13 +35,9 @@
         <div class="hero-label" id="hero-label">neue Stellen für dich</div>
         <div class="hero-sub" id="updated">Stellen werden geladen …</div>
       </div>
-      <button class="refresh" id="btn-refresh" aria-label="Aktualisieren">↻</button>
+      <button class="refresh" id="btn-refresh" aria-label="Neu laden"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
     </div>
-    <div class="legend">
-      <span><i class="dot plus">+</i> merken</span>
-      <span><i class="dot minus">−</i> weg damit</span>
-      <span><i class="dot new"></i> neu</span>
-    </div>
+    <div class="chips" id="neu-filter"></div>
     <div class="searchbar">
       <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="search" type="search" placeholder="Suchen">
@@ -55,6 +51,7 @@
     <div class="chips" id="status-filter"></div>
     <div id="list-meine" class="list"></div>
     <button class="btn tinted wide" id="btn-add-job">+ Stelle selbst eintragen</button>
+    <button class="btn light wide" id="btn-share-overview">📤 Überblick an die Familie schicken</button>
   </section>
 
   <!-- UNTERLAGEN -->
@@ -73,7 +70,7 @@
     <div class="group">
       <ul id="doc-list" class="doc-list"></ul>
     </div>
-    <p class="footnote">Haken = kommt mit in die PDF. Alles bleibt nur auf deinem Handy.</p>
+    <p class="footnote">Alles mit Haken kommt in deine Bewerbungsmappe. Mit den Pfeilen änderst du die Reihenfolge. Deine Unterlagen bleiben nur auf deinem Handy.</p>
 
     <h2 class="section-title">Dein Bewerbungsfoto</h2>
     <div class="group pad">
@@ -98,12 +95,15 @@
 
     <h2 class="section-title">Dein Anschreiben</h2>
     <div class="group pad">
+      <p class="letter-status" id="letter-status"></p>
       <label class="btn tinted wide" style="margin-top:0">
         <input type="file" id="letter-upload" accept="application/pdf,image/*,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
-        📄 Anschreiben hochladen
+        <span id="letter-upload-label">📄 Anschreiben hochladen</span>
       </label>
-      <p class="footnote" style="margin:4px 0 8px">PDF, Foto oder Word-Datei aus „Dateien“. Der Text erscheint dann hier. Die KI macht daraus für jede Firma ein passendes Anschreiben.</p>
-      <textarea id="letter-template" rows="10" placeholder="Hier erscheint dein Anschreiben nach dem Hochladen. Du kannst es auch einfach hier hineinkopieren."></textarea>
+      <details class="letter-details">
+        <summary>Text ansehen</summary>
+        <textarea id="letter-template" rows="10"></textarea>
+      </details>
       <p class="footnote" id="letter-saved"></p>
     </div>
   </section>

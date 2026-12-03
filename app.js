@@ -115,7 +115,20 @@ async function loadJobs() {
 /* ---------- Ansicht: Neu ---------- */
 function renderNeu() {
   const q = $('#search').value.trim().toLowerCase();
-  const open = jobs.filter(j => !state.rated[j.id])
+  const nf = state.neuFilter || 'alle';
+  const newestDay = meta.updatedAt ? meta.updatedAt.slice(0, 10) : '';
+  const isNewJob = j => j.firstSeen && newestDay && j.firstSeen >= newestDay;
+  const unrated = jobs.filter(j => !state.rated[j.id]);
+  const gone = jobs.filter(j => state.rated[j.id] === 'minus');
+  const merk = Object.keys(state.apps).length;
+  $('#neu-filter').innerHTML = [
+    ['alle', `Alle<span class="cnt">${unrated.length}</span>`],
+    ['neu', `<span class="dotn"></span>Neu<span class="cnt">${unrated.filter(isNewJob).length}</span>`],
+    ['merken', `Gemerkt<span class="cnt">${merk}</span>`],
+    ['weg', `Weggeklickt<span class="cnt">${gone.length}</span>`],
+  ].map(([k, l]) => `<button class="chip ${nf === k ? 'active' : ''}" data-nf="${k}">${l}</button>`).join('');
+  const base = nf === 'weg' ? gone : nf === 'neu' ? unrated.filter(isNewJob) : unrated;
+  const open = base
     .filter(j => !q || [j.titel, j.beruf, j.arbeitgeber, j.ort].join(' ').toLowerCase().includes(q))
     .sort((a, b) => (b.firstSeen || '').localeCompare(a.firstSeen || '') || (a.entfernung ?? 999) - (b.entfernung ?? 999));
   const newest = meta.updatedAt ? meta.updatedAt.slice(0, 10) : '';
@@ -127,6 +140,8 @@ function renderNeu() {
   $('#hero-label').textContent = newCnt ? (newCnt === 1 ? 'neue Stelle heute' : 'neue Stellen heute') : (cnt === 1 ? 'Stelle wartet auf dich' : 'Stellen warten auf dich');
 
   const box = $('#list-neu');
+  if (!open.length && nf === 'weg') { box.innerHTML = `<div class="empty"><span class="big">🗂️</span><b>Nichts weggeklickt</b>Hier landen Stellen, bei denen du auf − tippst. Du kannst sie jederzeit zurückholen.</div>`; return; }
+  if (!open.length && nf === 'neu') { box.innerHTML = `<div class="empty"><span class="big">✨</span><b>Heute nichts Neues</b>Die Suche läuft dreimal am Tag. Schau später noch mal rein.</div>`; return; }
   if (!open.length) {
     box.innerHTML = jobs.length
       ? `<div class="empty"><span class="big">🎉</span><b>Alles angeschaut!</b>Morgen früh kommen neue Stellen. Deine gemerkten findest du unter „Meine“.</div>`
@@ -147,12 +162,15 @@ function renderNeu() {
         ${j.veroeffentlicht && Date.now() - new Date(j.veroeffentlicht) < 60 * 864e5 ? `<span>online ${esc(daysAgo(j.veroeffentlicht))}</span>` : ''}
         ${j.source ? `<span>via ${esc(j.source)}</span>` : ''}
       </p>
-      <div class="job-actions">
+      ${nf === 'weg' ? `<div class="job-actions restore-bar">
+        <button class="btn light" data-act="details">Ansehen</button>
+        <button class="btn tinted" data-act="restore">↩︎ Zurückholen</button>
+      </div>` : `<div class="job-actions">
         <button class="round minus" data-act="minus" aria-label="Passt nicht">−</button>
         <button class="btn light" data-act="details">Ansehen</button>
         <span class="spacer"></span>
         <button class="round plus" data-act="plus" aria-label="Gefällt mir">+</button>
-      </div>
+      </div>`}
     </article>`;
   }).join('');
 }
@@ -167,7 +185,7 @@ function rate(id, val, el) {
     el.classList.add(val === 'plus' ? 'leaving-plus' : 'leaving-minus');
     setTimeout(renderAll, 220);
   } else renderAll();
-  toast(val === 'plus' ? 'Gemerkt! Du findest sie unter „Meine“.' : 'Ausgeblendet');
+  toast(val === 'plus' ? 'Gemerkt! Du findest sie unter „Meine“.' : 'Weggeklickt. Unter „Weggeklickt“ kannst du sie zurückholen.', 3000);
 }
 
 /* ---------- Ansicht: Meine ---------- */
@@ -677,7 +695,14 @@ const KIND_RANK = { lebenslauf: 0, zeugnis: 1, bescheinigung: 2, sonstiges: 3, a
 
 async function renderDocs() {
   $('#letter-template').value = state.letterTemplate;
-  const docs = (await DB.all()).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const all = (await DB.all()).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const docs = all.filter(d => d.kind !== 'anschreiben' && d.kind !== 'foto');
+  const letterDoc = all.filter(d => d.kind === 'anschreiben').pop();
+  const hasLetter = !!state.letterTemplate.trim();
+  $('#letter-status').innerHTML = hasLetter
+    ? `<b>✓ Dein Anschreiben ist gespeichert${letterDoc ? ` (${esc(letterDoc.titel || letterDoc.name)})` : ''}.</b><br>Bei jeder Bewerbung schreibt die KI daraus automatisch ein passendes Anschreiben für die Firma und legt es als erste Seite in deine Mappe. Du musst nichts kopieren.`
+    : 'Lade einmal dein Anschreiben hoch (PDF, Word oder Foto). Die KI passt es dann bei jeder Bewerbung automatisch an die Firma an.';
+  $('#letter-upload-label').textContent = hasLetter ? '📄 Anderes Anschreiben hochladen' : '📄 Anschreiben hochladen';
   $('#doc-list').innerHTML = docs.length ? docs.map((d, i) => `
     <li data-id="${esc(d.id)}">
       <input type="checkbox" data-doc="include" ${d.include !== false ? 'checked' : ''} aria-label="In Mappe">
@@ -828,7 +853,7 @@ $('#doc-list').addEventListener('change', async e => {
 $('#doc-list').addEventListener('click', async e => {
   const b = e.target.closest('button[data-doc], input[data-doc]'); if (!b) return;
   const id = b.closest('li').dataset.id; const act = b.dataset.doc;
-  const docs = (await DB.all()).sort((a, c) => a.order - c.order);
+  const docs = (await DB.all()).sort((a, c) => a.order - c.order).filter(d => d.kind !== 'anschreiben' && d.kind !== 'foto');
   const i = docs.findIndex(d => d.id === id);
   if (act === 'include') { docs[i].include = b.checked; await DB.put(docs[i]); return; }
   if (act === 'del') { if (!confirm(`„${docs[i].titel || docs[i].name}“ wirklich löschen?`)) return; await DB.del(id); }
@@ -1057,6 +1082,7 @@ document.addEventListener('click', async e => {
   if (act) {
     const card = act.closest('.job'); const id = card.dataset.id;
     if (act.dataset.act === 'plus' || act.dataset.act === 'minus') rate(id, act.dataset.act, card);
+    if (act.dataset.act === 'restore') { delete state.rated[id]; save(); renderAll(); toast('Zurückgeholt ✓'); }
     if (act.dataset.act === 'details') showDetails(id);
     if (act.dataset.act === 'apply') showApply(id);
     if (act.dataset.act === 'status') showStatus(id);
@@ -1129,6 +1155,24 @@ document.addEventListener('click', async e => {
   }
 });
 $('#btn-settings').addEventListener('click', showSettings);
+$('#neu-filter').addEventListener('click', e => {
+  const b = e.target.closest('[data-nf]'); if (!b) return;
+  if (b.dataset.nf === 'merken') { document.querySelector('.tabs [data-view="meine"]').click(); return; }
+  state.neuFilter = b.dataset.nf; save(); renderNeu(); window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+$('#btn-share-overview').addEventListener('click', async () => {
+  const entries = Object.entries(state.apps).map(([id, a]) => ({ ...a, job: findJob(id) || a.job || {} }));
+  if (!entries.length) return toast('Noch keine Bewerbungen');
+  const n = (state.settings.name || '').split(' ')[0];
+  const groups = [['zusage', '🎉 Zusage'], ['gespraech', '📅 Einladung'], ['beworben', '✉️ Beworben, warte auf Antwort'], ['gemerkt', '⭐ Gemerkt'], ['absage', '✗ Absage']];
+  let text = `Stand ${n ? 'von ' + n + ' ' : ''}am ${fmtDate(today())}:\n`;
+  for (const [k, l] of groups) {
+    const list = entries.filter(e => e.status === k); if (!list.length) continue;
+    text += `\n${l} (${list.length})\n` + list.map(e => `• ${e.job.arbeitgeber || 'Firma'}, ${berufName(e.job)}${e.termin?.datum ? ' am ' + fmtDate(e.termin.datum) + (e.termin.zeit ? ' um ' + e.termin.zeit + ' Uhr' : '') : ''}${k === 'beworben' && e.date ? ' (seit ' + fmtDate(e.date) + ')' : ''}`).join('\n') + '\n';
+  }
+  if (navigator.share) { try { await navigator.share({ text }); } catch {} }
+  else { try { await navigator.clipboard.writeText(text); toast('Überblick kopiert. Jetzt in WhatsApp einfügen.', 4000); } catch { prompt('Überblick:', text); } }
+});
 $('#btn-refresh').addEventListener('click', async e => {
   const b = e.currentTarget; b.classList.add('spin');
   const before = jobs.length;

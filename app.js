@@ -1,0 +1,827 @@
+/* Mein Ausbildungsplatz – alles bleibt auf dem Gerät (localStorage + IndexedDB). */
+'use strict';
+
+const BERUFE = [
+  'Kaufmann/-frau für Büromanagement',
+  'Verwaltungsfachangestellte/r',
+  'Industriekaufmann/-frau',
+  'Kaufmann/-frau für Groß- und Außenhandelsmanagement',
+  'Steuerfachangestellte/r',
+  'Rechtsanwaltsfachangestellte/r',
+  'Notarfachangestellte/r',
+  'Kaufmann/-frau im Gesundheitswesen',
+  'Immobilienkaufmann/-frau',
+  'Personaldienstleistungskaufmann/-frau',
+  'Sozialversicherungsfachangestellte/r',
+  'Bankkaufmann/-frau',
+  'Kaufmann/-frau für Versicherungen und Finanzanlagen',
+  'Kaufmann/-frau für Dialogmarketing',
+  'Speditionskaufmann/-frau',
+  'Automobilkaufmann/-frau',
+  'Justizfachangestellte/r',
+  'Kaufmann/-frau für IT-System-Management',
+];
+
+const STATUS = {
+  gemerkt:  { label: 'Gemerkt',        cls: 'st-gemerkt' },
+  beworben: { label: 'Beworben, warte', cls: 'st-beworben' },
+  gespraech:{ label: 'Einladung!',     cls: 'st-gespraech' },
+  zusage:   { label: 'Zusage 🎉',      cls: 'st-zusage' },
+  absage:   { label: 'Absage',         cls: 'st-absage' },
+};
+
+/* ---------- Speicher ---------- */
+const LS_KEY = 'af-state-v1';
+const state = Object.assign({
+  rated: {},        // jobId -> 'plus' | 'minus'
+  apps: {},         // jobId -> { status, date, note, letter, job }
+  manual: [],       // selbst eingetragene Stellen
+  settings: { name: '', ort: 'Korschenbroich', umkreis: 25, geminiKey: '' },
+  letterTemplate: '',
+  filter: 'alle',
+}, JSON.parse(localStorage.getItem(LS_KEY) || '{}'));
+const save = () => localStorage.setItem(LS_KEY, JSON.stringify(state));
+
+let jobs = [];        // aus jobs.json
+let meta = {};
+
+/* IndexedDB für Dateien */
+const DB = (() => {
+  let dbp;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('af-docs', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('docs', { keyPath: 'id' });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('docs', mode);
+      const out = fn(t.objectStore('docs'));
+      t.oncomplete = () => res(out && out.result !== undefined ? out.result : out);
+      t.onerror = () => rej(t.error);
+    });
+  };
+  return {
+    all: () => tx('readonly', s => s.getAll()),
+    put: doc => tx('readwrite', s => s.put(doc)),
+    del: id => tx('readwrite', s => s.delete(id)),
+  };
+})();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+/* ---------- Helfer ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const safeUrl = u => (typeof u === 'string' && /^https:\/\//.test(u)) ? u : '';
+const fmtDate = d => d ? new Date(d).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+const today = () => new Date().toISOString().slice(0, 10);
+function toast(msg, ms = 2600) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
+}
+function daysAgo(iso) {
+  if (!iso) return '';
+  const d = Math.floor((Date.now() - new Date(iso)) / 864e5);
+  return d <= 0 ? 'heute' : d === 1 ? 'gestern' : `vor ${d} Tagen`;
+}
+function avatar(name) {
+  const n = String(name || '?').replace(/^(die|der|das)\s+/i, '').trim();
+  let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `<div class="avatar" style="--h:${h}">${esc(n.charAt(0).toUpperCase() || '?')}</div>`;
+}
+const allJobs = () => [...jobs, ...state.manual];
+const findJob = id => allJobs().find(j => j.id === id) || state.apps[id]?.job;
+
+/* ---------- Stellen laden ---------- */
+async function loadJobs() {
+  try {
+    const r = await fetch('jobs.json?t=' + Date.now(), { cache: 'no-store' });
+    const data = await r.json();
+    jobs = (data.jobs || []).map(j => ({ source: 'Arbeitsagentur', ...j }));
+    meta = data;
+    localStorage.setItem('af-jobs-cache', JSON.stringify(data));
+  } catch {
+    const c = JSON.parse(localStorage.getItem('af-jobs-cache') || '{}');
+    jobs = (c.jobs || []); meta = c;
+    toast('Offline: zeige die zuletzt geladenen Stellen');
+  }
+  const when = meta.updatedAt ? `Gesucht am ${fmtDate(meta.updatedAt)}, ${new Date(meta.updatedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : 'Noch keine Morgensuche gelaufen';
+  $('#updated').textContent = when + (meta.ort ? ` · rund um ${state.settings.ort || meta.ort}, ${meta.umkreis} km` : '');
+  renderAll();
+}
+
+/* ---------- Ansicht: Neu ---------- */
+function renderNeu() {
+  const q = $('#search').value.trim().toLowerCase();
+  const open = jobs.filter(j => !state.rated[j.id])
+    .filter(j => !q || [j.titel, j.beruf, j.arbeitgeber, j.ort].join(' ').toLowerCase().includes(q))
+    .sort((a, b) => (b.firstSeen || '').localeCompare(a.firstSeen || '') || (a.entfernung ?? 999) - (b.entfernung ?? 999));
+  const newest = meta.updatedAt ? meta.updatedAt.slice(0, 10) : '';
+  const badge = $('#badge-neu');
+  const cnt = jobs.filter(j => !state.rated[j.id]).length;
+  badge.hidden = !cnt; badge.textContent = cnt > 99 ? '99+' : cnt;
+  const newCnt = jobs.filter(j => !state.rated[j.id] && j.firstSeen && newest && j.firstSeen >= newest).length;
+  $('#hero-num').textContent = newCnt || cnt;
+  $('#hero-label').textContent = newCnt ? (newCnt === 1 ? 'neue Stelle heute' : 'neue Stellen heute') : (cnt === 1 ? 'Stelle wartet auf dich' : 'Stellen warten auf dich');
+
+  const box = $('#list-neu');
+  if (!open.length) {
+    box.innerHTML = jobs.length
+      ? `<div class="empty"><span class="big">🎉</span><b>Alles angeschaut!</b>Morgen früh kommen neue Stellen. Deine gemerkten findest du unter „Meine“.</div>`
+      : `<div class="empty"><span class="big">☕️</span><b>Gleich geht’s los</b>Die erste Suche läuft gerade. Danach kommen jeden Morgen frische Stellen.</div>`;
+    return;
+  }
+  box.innerHTML = open.map(j => {
+    const isNew = j.firstSeen && newest && j.firstSeen >= newest;
+    return `<article class="job ${isNew ? 'is-new' : ''}" data-id="${esc(j.id)}">
+      <div class="job-head">${avatar(j.arbeitgeber)}<div class="job-text">
+      ${isNew ? '<span class="new-tag">NEU</span>' : ''}
+      <p class="job-title">${esc(j.titel)}</p>
+      <p class="job-firm">${esc(j.arbeitgeber)}</p>
+      </div></div>
+      <p class="job-meta">
+        <span>📍 ${esc(j.ort || '')}${j.entfernung != null ? ` (${esc(j.entfernung)} km)` : ''}</span>
+        ${j.eintritt ? `<span>Start ${esc(fmtDate(j.eintritt))}</span>` : ''}
+        ${j.veroeffentlicht ? `<span>online ${esc(daysAgo(j.veroeffentlicht))}</span>` : ''}
+        ${j.source ? `<span>via ${esc(j.source)}</span>` : ''}
+      </p>
+      <div class="job-actions">
+        <button class="round minus" data-act="minus" aria-label="Passt nicht">−</button>
+        <button class="btn light" data-act="details">Ansehen</button>
+        <span class="spacer"></span>
+        <button class="round plus" data-act="plus" aria-label="Gefällt mir">+</button>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+function rate(id, val, el) {
+  state.rated[id] = val;
+  if (val === 'plus' && !state.apps[id]) {
+    state.apps[id] = { status: 'gemerkt', date: today(), note: '', letter: '', job: findJob(id) };
+  }
+  save();
+  if (el) {
+    el.classList.add(val === 'plus' ? 'leaving-plus' : 'leaving-minus');
+    setTimeout(renderAll, 220);
+  } else renderAll();
+  toast(val === 'plus' ? 'Gemerkt! Du findest sie unter „Meine“.' : 'Ausgeblendet');
+}
+
+/* ---------- Ansicht: Meine ---------- */
+function renderMeine() {
+  const entries = Object.entries(state.apps).map(([id, a]) => ({ id, ...a, job: findJob(id) || a.job || {} }));
+  const count = s => entries.filter(e => e.status === s).length;
+  $('#stats').innerHTML = [
+    ['gemerkt', 'Gemerkt'], ['beworben', 'Warte'], ['gespraech', 'Einladung'], ['zusage', 'Zusage'],
+  ].map(([k, l]) => `<div class="stat"><b>${count(k)}</b><span>${l}</span></div>`).join('');
+
+  const filters = [['alle', 'Alle'], ...Object.entries(STATUS).map(([k, v]) => [k, v.label])];
+  $('#status-filter').innerHTML = filters.map(([k, l]) =>
+    `<button class="chip ${state.filter === k ? 'active' : ''}" data-filter="${k}">${esc(l)}</button>`).join('');
+
+  const order = { gespraech: 0, zusage: 1, beworben: 2, gemerkt: 3, absage: 4 };
+  const list = entries.filter(e => state.filter === 'alle' || e.status === state.filter)
+    .sort((a, b) => order[a.status] - order[b.status] || (b.date || '').localeCompare(a.date || ''));
+  const box = $('#list-meine');
+  if (!list.length) {
+    box.innerHTML = `<div class="empty"><span class="big">💚</span><b>Noch nichts gemerkt</b>Tippe bei „Stellen“ auf das grüne +. Dann landet die Stelle hier und du kannst dich mit einem Tipp bewerben.</div>`;
+    return;
+  }
+  box.innerHTML = list.map(e => {
+    const st = STATUS[e.status] || STATUS.gemerkt;
+    const waitDays = e.status === 'beworben' && e.date ? Math.floor((Date.now() - new Date(e.date)) / 864e5) : 0;
+    return `<article class="job" data-id="${esc(e.id)}">
+      <div class="job-head">${avatar(e.job.arbeitgeber)}<div class="job-text">
+      <span class="status-pill ${st.cls}">${esc(st.label)}</span>
+      <p class="job-title" style="margin-top:6px">${esc(e.job.titel)}</p>
+      <p class="job-firm">${esc(e.job.arbeitgeber)}</p>
+      </div></div>
+      <p class="job-meta"><span>📍 ${esc(e.job.ort || '')}</span>
+        ${e.status === 'beworben' ? `<span>beworben am ${esc(fmtDate(e.date))}</span>` : ''}
+        ${waitDays >= 14 ? `<span style="color:var(--orange)">⏰ seit ${waitDays} Tagen keine Antwort, mal nachfragen?</span>` : ''}
+      </p>
+      <div class="job-actions">
+        ${e.status === 'gemerkt'
+          ? `<button class="btn accent" data-act="apply">Bewerbung fertig machen</button>`
+          : `<button class="btn ghost" data-act="status">Status ändern</button>`}
+        <span class="spacer"></span>
+        <button class="btn light" data-act="details">Ansehen</button>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+/* ---------- Sheet (Details, Status, Bewerbung) ---------- */
+function openSheet(html) {
+  $('#sheet-body').innerHTML = html;
+  $('#sheet').hidden = false; $('#sheet-backdrop').hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+function closeSheet() {
+  $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true;
+  document.body.style.overflow = '';
+}
+$('#sheet-backdrop').addEventListener('click', closeSheet);
+
+function showDetails(id) {
+  const j = findJob(id); if (!j) return;
+  const app = state.apps[id];
+  const link = safeUrl(j.link);
+  openSheet(`
+    <h2>${esc(j.titel)}</h2>
+    <p class="job-firm" style="margin-top:6px"><b>${esc(j.arbeitgeber)}</b></p>
+    <p class="job-meta">
+      <span>📍 ${esc([j.plz, j.ort].filter(Boolean).join(' '))}${j.entfernung != null ? ` · ${esc(j.entfernung)} km entfernt` : ''}</span>
+      ${j.beruf ? `<span>🎓 ${esc(j.beruf)}</span>` : ''}
+      ${j.eintritt ? `<span>Start ${esc(fmtDate(j.eintritt))}</span>` : ''}
+      ${j.source ? `<span>Quelle: ${esc(j.source)}</span>` : ''}
+    </p>
+    ${j.beschreibung ? `<p style="white-space:pre-line">${esc(j.beschreibung)}</p>` : ''}
+    ${j.email ? `<p>✉️ Bewerbung an: <b>${esc(j.email)}</b></p>` : ''}
+    <div class="row">
+      ${link ? `<a class="btn ghost" href="${esc(link)}" target="_blank" rel="noopener">Anzeige öffnen ↗</a>` : ''}
+    </div>
+    <p class="muted small">In der Anzeige steht, wie sich die Firma die Bewerbung wünscht (E-Mail oder Online-Formular) und an wen sie geht.</p>
+    <div class="row">
+      ${app ? `<button class="btn accent" data-sheet="apply" data-id="${esc(id)}">Bewerbung fertig machen</button>
+               <button class="btn ghost" data-sheet="status" data-id="${esc(id)}">Status</button>`
+            : `<button class="btn light" data-sheet="minus" data-id="${esc(id)}">− Passt nicht</button>
+               <button class="btn" data-sheet="plus" data-id="${esc(id)}">+ Merken</button>`}
+    </div>
+    ${app ? `<button class="btn light wide" data-sheet="remove" data-id="${esc(id)}">Aus „Meine“ entfernen</button>` : ''}
+  `);
+}
+
+function showStatus(id) {
+  const a = state.apps[id]; const j = findJob(id) || a.job;
+  openSheet(`
+    <h2>Wie ist der Stand?</h2>
+    <p class="muted">${esc(j.titel)} · ${esc(j.arbeitgeber)}</p>
+    <div class="status-grid">
+      ${Object.entries(STATUS).map(([k, v]) =>
+        `<button class="${v.cls} ${a.status === k ? 'active' : ''}" data-sheet="set-status" data-status="${k}" data-id="${esc(id)}">${esc(v.label)}</button>`).join('')}
+    </div>
+    <label class="field">Notiz (z. B. Termin, Ansprechpartner)
+      <textarea id="app-note" rows="3">${esc(a.note || '')}</textarea>
+    </label>
+    <button class="btn wide" data-sheet="save-note" data-id="${esc(id)}">Speichern</button>
+  `);
+}
+
+/* ---------- Bewerbung fertig machen ---------- */
+function berufName(j) {
+  const t = (j.titel || j.beruf || '')
+    .replace(/\(.*?\)/g, ' ').replace(/\b20\d\d(\/\d+)?\b/g, ' ')
+    .replace(/^\s*(Ausbildung|Azubi|Auszubildende[rn]?)\s*(zum|zur|als|im|in der|-|:)?\s*/i, '')
+    .replace(/\s*(Ausbildung|Ausbildungsplatz|Ausbildungsstelle)\s*$/i, '')
+    .replace(/\s+/g, ' ').replace(/[\s,\-–]+$/, '').trim();
+  return t || (j.beruf || '');
+}
+const findEmail = t => ((t || '').match(/[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}/i) || [''])[0];
+function fillTemplate(tpl, j) {
+  return (tpl || '')
+    .replace(/\[Firma\]/gi, j.arbeitgeber || '')
+    .replace(/\[Beruf\]/gi, berufName(j))
+    .replace(/\[Ort\]/gi, j.ort || '')
+    .replace(/\[Datum\]/gi, new Date().toLocaleDateString('de-DE'));
+}
+
+async function showApply(id) {
+  const a = state.apps[id]; const j = findJob(id) || a.job;
+  const docs = (await DB.all()).sort((x, y) => (x.order ?? 0) - (y.order ?? 0));
+  const letter = a.letter || fillTemplate(state.letterTemplate, j);
+  const hasKey = !!state.settings.geminiKey;
+  openSheet(`
+    <h2>Bewerbung an ${esc(j.arbeitgeber)}</h2>
+    <p class="muted">${esc(j.titel)}</p>
+
+    <div class="step"><span class="step-num">1</span><h3>Anschreiben für diese Firma</h3></div>
+    ${state.letterTemplate ? '' : `<p class="hint">Tipp: Lege unter „Unterlagen“ einmal dein Anschreiben ab. Dann steht es hier schon fertig drin.</p>`}
+    <textarea id="apply-letter" rows="14">${esc(letter)}</textarea>
+    <div class="row">
+      ${hasKey ? `<button class="btn ghost" data-sheet="ai" data-id="${esc(id)}">✨ Nochmal neu schreiben</button>` : ''}
+      <button class="btn light" data-sheet="reset-letter" data-id="${esc(id)}">Vorlage neu</button>
+    </div>
+    <p class="muted small">${hasKey ? 'Die KI mischt dein Anschreiben mit der Stelle, in deinem Stil, ohne etwas zu erfinden. Lies es einmal durch.' : 'Die KI ist noch nicht eingerichtet. Du kannst den Text hier selbst ändern.'}</p>
+
+    <div class="step"><span class="step-num">2</span><h3>Mappe zusammenstellen</h3></div>
+    ${docs.length ? `<p class="muted small">Das kommt in die PDF (Reihenfolge änderst du unter „Unterlagen“):</p>
+      <ul class="doc-list">${docs.map(d => `<li><input type="checkbox" class="apply-doc" value="${esc(d.id)}" ${d.include !== false ? 'checked' : ''}>
+        <span class="doc-name">${esc(d.name)}<span class="doc-kind">${esc(kindLabel(d.kind))}</span></span></li>`).join('')}</ul>`
+      : `<p class="hint">Noch keine Dateien. Lade unter „Unterlagen“ Lebenslauf und Zeugnisse hoch.</p>`}
+
+    <div class="step"><span class="step-num">3</span><h3>Abschicken</h3></div>
+    <label class="field">E-Mail der Firma (steht meist in der Anzeige)
+      <input id="apply-email" type="email" inputmode="email" value="${esc(a.email || j.email || findEmail(j.beschreibung))}" placeholder="bewerbung@firma.de">
+    </label>
+    <button class="btn accent wide" data-sheet="build" data-id="${esc(id)}" id="btn-build">📎 Bewerbungsmappe erstellen und senden</button>
+    <p class="muted small">Danach öffnet sich das Teilen-Menü: „Mail“ antippen, ins Feld „An“ tippen und einfügen (die Adresse ist schon kopiert), senden. Gibt es nur ein Online-Formular, dort die PDF hochladen.</p>
+    <button class="btn ghost wide" data-sheet="mark-sent" data-id="${esc(id)}">✓ Ich habe abgeschickt</button>
+  `);
+  $('#apply-letter').addEventListener('input', e => { a.letter = e.target.value; save(); });
+  $('#apply-email').addEventListener('input', e => { a.email = e.target.value.trim(); save(); });
+  // KI passt das Anschreiben beim ersten Öffnen automatisch an diese Firma an
+  if (hasKey && state.letterTemplate && !a.aiDone) runAI(id);
+}
+
+const kindLabel = k => ({ lebenslauf: 'Lebenslauf', zeugnis: 'Zeugnis', sonstiges: 'Sonstiges' }[k] || k);
+
+function aiPrompt(j, letter) {
+  return `Du hilfst einer jungen Frau bei der Bewerbung um einen Ausbildungsplatz.
+Hier ist ihr bisheriges Anschreiben. Es zeigt ihren persönlichen Stil:
+
+"""
+${state.letterTemplate || letter}
+"""
+
+Passe das Anschreiben an diese Stelle an:
+- Ausbildung: ${j.titel || j.beruf}
+- Beruf: ${j.beruf || ''}
+- Firma: ${j.arbeitgeber}
+- Ort: ${j.ort || ''}
+${j.beschreibung ? `- Aus der Stellenanzeige: ${j.beschreibung}\n` : ''}
+Regeln:
+- Behalte ihren Ton, ihre Wortwahl und Satzlänge. Es soll klingen wie sie selbst, nicht wie eine KI.
+- Erfinde keine Fakten, Noten, Praktika oder Erfahrungen. Nutze nur, was im Anschreiben steht.
+- Nenne Firma und Ausbildungsberuf richtig und erkläre kurz und ehrlich, warum genau diese Ausbildung passt.
+- Maximal eine Seite. Keine Gedankenstriche.
+- Gib nur den fertigen Text des Anschreibens aus, ohne Erklärungen.`;
+}
+
+/* Google-KI (Gemini). parts: [{text}] oder [{inline_data:{mime_type,data}}] */
+async function gemini(parts, { json = false, temperature = 0.5 } = {}) {
+  const key = state.settings.geminiKey;
+  if (!key) throw new Error('KI ist noch nicht eingerichtet');
+  const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts }],
+      generationConfig: { temperature, ...(json ? { responseMimeType: 'application/json' } : {}) },
+    }),
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error?.message || 'Fehler ' + r.status);
+  const text = data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
+  if (!text) throw new Error('Leere Antwort');
+  return json ? JSON.parse(text) : text;
+}
+const blobToBase64 = blob => new Promise((res, rej) => {
+  const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob);
+});
+function noAiSheet(backId) {
+  openSheet(`<h2>KI noch nicht eingerichtet</h2>
+    <p>Die KI wird einmal von Kimberly eingerichtet. Danach passt die App jedes Anschreiben von selbst an.</p>
+    <p class="muted small">Bis dahin kannst du den Text auch selbst ändern.</p>
+    ${backId ? `<button class="btn wide" data-sheet="apply" data-id="${esc(backId)}">Zurück</button>` : `<button class="btn wide" onclick="closeSheet()">OK</button>`}`);
+}
+
+async function runAI(id) {
+  const a = state.apps[id]; const j = findJob(id) || a.job;
+  if (!state.settings.geminiKey) { noAiSheet(id); return; }
+  const btn = document.querySelector('[data-sheet="ai"]'); const ta = $('#apply-letter');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> KI schreibt dein Anschreiben …'; }
+  if (ta) ta.style.opacity = .5;
+  try {
+    const text = await gemini([{ text: aiPrompt(j, ta ? ta.value : '') }], { temperature: 0.6 });
+    const clean = text.replace(/\s*[–—]\s*/g, ', ');
+    a.letter = clean; a.aiDone = true; save();
+    if (ta && document.body.contains(ta)) ta.value = clean;
+    toast('Fertig! Bitte einmal durchlesen.');
+  } catch (e) {
+    toast('KI hat nicht geklappt: ' + e.message, 5000);
+  } finally {
+    if (ta) ta.style.opacity = 1;
+    if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = '✨ Nochmal neu schreiben'; }
+  }
+}
+
+/* PDF bauen */
+function winAnsiSafe(s) {
+  return s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...')
+    .replace(/[^\x0A\x0D\x20-\x7E -ÿ„€]/g, '');
+}
+async function letterPdf(text) {
+  const { PDFDocument, StandardFonts, rgb } = PDFLib;
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const W = 595.28, H = 841.89, M = 70, size = 11, lh = 16, maxW = W - 2 * M;
+  let page = pdf.addPage([W, H]); let y = H - M;
+  for (const para of winAnsiSafe(text).split(/\r?\n/)) {
+    const words = para.split(/ +/); let line = '';
+    const flush = () => {
+      if (y < M) { page = pdf.addPage([W, H]); y = H - M; }
+      page.drawText(line, { x: M, y, size, font, color: rgb(0.1, 0.1, 0.1) }); y -= lh; line = '';
+    };
+    if (!para.trim()) { y -= lh; continue; }
+    for (const w of words) {
+      const t = line ? line + ' ' + w : w;
+      if (font.widthOfTextAtSize(t, size) > maxW && line) { flush(); line = w; } else line = t;
+    }
+    if (line) flush();
+  }
+  return pdf;
+}
+async function buildPdf(id) {
+  if (!window.PDFLib) { toast('PDF-Werkzeug lädt noch, bitte kurz warten (Internet nötig).'); return; }
+  const a = state.apps[id]; const j = findJob(id) || a.job;
+  const btn = $('#btn-build'); btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Mappe wird gebaut …';
+  try {
+    const { PDFDocument } = PDFLib;
+    const out = await PDFDocument.create();
+    const letter = $('#apply-letter').value.trim();
+    if (letter) {
+      const lp = await letterPdf(letter);
+      (await out.copyPages(lp, lp.getPageIndices())).forEach(p => out.addPage(p));
+    }
+    const chosen = [...document.querySelectorAll('.apply-doc:checked')].map(c => c.value);
+    const docs = (await DB.all()).filter(d => chosen.includes(d.id)).sort((x, y) => (x.order ?? 0) - (y.order ?? 0));
+    for (const d of docs) {
+      const bytes = await d.blob.arrayBuffer();
+      if (d.type === 'application/pdf') {
+        const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+        (await out.copyPages(src, src.getPageIndices())).forEach(p => out.addPage(p));
+      } else {
+        const jpg = await toJpeg(d.blob);
+        const img = await out.embedJpg(jpg);
+        const W = 595.28, H = 841.89, M = 28;
+        const s = Math.min((W - 2 * M) / img.width, (H - 2 * M) / img.height);
+        const p = out.addPage([W, H]);
+        p.drawImage(img, { x: (W - img.width * s) / 2, y: (H - img.height * s) / 2, width: img.width * s, height: img.height * s });
+      }
+    }
+    if (!out.getPageCount()) { toast('Die Mappe ist leer. Anschreiben oder Dateien fehlen.'); return; }
+    const name = (state.settings.name || '').trim();
+    const firm = (j.arbeitgeber || 'Firma').replace(/[^\wäöüÄÖÜß -]/g, '').trim().slice(0, 40);
+    const filename = `Bewerbung ${name ? name + ' - ' : ''}${firm}.pdf`.replace(/\s+/g, ' ');
+    const blob = new Blob([await out.save()], { type: 'application/pdf' });
+    const file = new File([blob], filename, { type: 'application/pdf' });
+    const beruf = berufName(j);
+    const mailText = `Sehr geehrte Damen und Herren,\n\nanbei sende ich Ihnen meine Bewerbung um einen Ausbildungsplatz als ${beruf}.\n\nÜber eine Rückmeldung freue ich mich sehr.\n\nMit freundlichen Grüßen\n${state.settings.name || ''}`;
+    const email = ($('#apply-email')?.value || '').trim();
+    if (email) { try { await navigator.clipboard.writeText(email); } catch {} }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: `Bewerbung als ${beruf}`, text: mailText });
+        askSent(id);
+      } catch (e) { if (e.name !== 'AbortError') downloadBlob(blob, filename); }
+    } else {
+      downloadBlob(blob, filename);
+      try { await navigator.clipboard.writeText(mailText); } catch {}
+      toast('PDF gespeichert. Ein kurzer Mail-Text ist kopiert.', 4000);
+    }
+  } catch (e) {
+    console.error(e); toast('Da ging etwas schief: ' + e.message, 5000);
+  } finally {
+    btn.disabled = false; btn.textContent = '📎 Bewerbungsmappe erstellen und senden';
+  }
+}
+function downloadBlob(blob, name) {
+  const u = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: u, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 10000);
+}
+async function toJpeg(blob) {
+  const bmp = await createImageBitmap(blob);
+  const max = 2000, s = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = bmp.width * s; c.height = bmp.height * s;
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(b => b.arrayBuffer().then(r), 'image/jpeg', 0.88));
+}
+function askSent(id) {
+  openSheet(`<h2>Abgeschickt?</h2><p>Soll ich die Stelle auf „Beworben, warte“ setzen?</p>
+    <div class="row"><button class="btn light" data-sheet="apply" data-id="${esc(id)}">Noch nicht</button>
+    <button class="btn" data-sheet="mark-sent" data-id="${esc(id)}">Ja, beworben ✓</button></div>`);
+}
+
+/* ---------- Selbst eingetragene Stelle ---------- */
+function showAddJob() {
+  openSheet(`
+    <h2>Stelle eintragen</h2>
+    <p class="muted">Für Stellen von Indeed, StepStone, Instagram, Aushang …</p>
+    <label class="field">Ausbildung als *<input id="m-titel" placeholder="z. B. Kauffrau für Büromanagement"></label>
+    <label class="field">Firma *<input id="m-firma"></label>
+    <label class="field">Ort<input id="m-ort"></label>
+    <label class="field">Link zur Anzeige<input id="m-link" type="url" placeholder="https://…"></label>
+    <label class="field">E-Mail für die Bewerbung<input id="m-email" type="email" inputmode="email"></label>
+    <label class="field">Was in der Anzeige steht (hilft der KI, einfach reinkopieren)<textarea id="m-text" rows="4"></textarea></label>
+    <button class="btn wide" data-sheet="save-manual">Speichern</button>
+  `);
+}
+
+/* ---------- Unterlagen ---------- */
+const KINDS = { lebenslauf: 'Lebenslauf', anschreiben: 'Anschreiben', zeugnis: 'Zeugnis', bescheinigung: 'Praktikum / Bescheinigung', sonstiges: 'Sonstiges' };
+const KIND_RANK = { lebenslauf: 0, zeugnis: 1, bescheinigung: 2, sonstiges: 3, anschreiben: 4 };
+
+async function renderDocs() {
+  $('#letter-template').value = state.letterTemplate;
+  const docs = (await DB.all()).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  $('#doc-list').innerHTML = docs.length ? docs.map((d, i) => `
+    <li data-id="${esc(d.id)}">
+      <input type="checkbox" data-doc="include" ${d.include !== false ? 'checked' : ''} aria-label="In Mappe">
+      <span class="doc-name">${esc(d.titel || d.name)}
+        <select data-doc="kind" class="doc-kind-select">${Object.entries(KINDS).map(([k, l]) => `<option value="${k}" ${d.kind === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      </span>
+      <button data-doc="up" ${i === 0 ? 'disabled' : ''} aria-label="Nach oben">↑</button>
+      <button data-doc="down" ${i === docs.length - 1 ? 'disabled' : ''} aria-label="Nach unten">↓</button>
+      <button data-doc="del" aria-label="Löschen">🗑</button>
+    </li>`).join('') : '<li class="muted">Noch nichts hochgeladen.</li>';
+  const cv = docs.find(d => d.kind === 'lebenslauf');
+  $('#cv-check').hidden = !cv;
+  if (cv && state.cvCheck) $('#cv-check-btn').textContent = '✓ Lebenslauf geprüft (nochmal ansehen)';
+}
+
+function guessKind(name) {
+  const n = name.toLowerCase();
+  if (/lebenslauf|\bcv\b|vita|resume/.test(n)) return 'lebenslauf';
+  if (/anschreiben|motivation|cover/.test(n)) return 'anschreiben';
+  if (/zeugnis|abschluss|halbjahr|schulbericht/.test(n)) return 'zeugnis';
+  if (/praktikum|bescheinigung|zertifikat|nachweis|teilnahme/.test(n)) return 'bescheinigung';
+  return 'sonstiges';
+}
+
+// Die KI schaut sich jede Datei an und sagt, was es ist.
+async function classifyWithAI(doc) {
+  if (!state.settings.geminiKey || doc.size > 15e6) return null;
+  const data = await blobToBase64(doc.blob);
+  return gemini([
+    { inline_data: { mime_type: doc.type || 'application/pdf', data } },
+    { text: `Das ist eine Bewerbungsunterlage. Antworte nur als JSON:
+{"art": "lebenslauf" | "anschreiben" | "zeugnis" | "bescheinigung" | "sonstiges",
+ "titel": "kurzer deutscher Name, z. B. Zeugnis Klasse 10 Halbjahr",
+ "datum": "JJJJ-MM-TT, das Datum des Dokuments, sonst leer",
+ "text": "nur bei art=anschreiben: der komplette Text des Anschreibens. Ersetze den Firmennamen durch [Firma] und den Ausbildungsberuf durch [Beruf]. Sonst leer."}` },
+  ], { json: true, temperature: 0.1 });
+}
+
+async function sortDocs() {
+  const docs = await DB.all();
+  docs.sort((a, b) => (KIND_RANK[a.kind] ?? 9) - (KIND_RANK[b.kind] ?? 9) || (b.datum || '').localeCompare(a.datum || ''));
+  for (let i = 0; i < docs.length; i++) { docs[i].order = i; await DB.put(docs[i]); }
+}
+
+$('#upload-input').addEventListener('change', async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  if (!files.length) return;
+  const status = $('#upload-status');
+  let done = 0;
+  for (const f of files) {
+    status.innerHTML = `<span class="spinner dark"></span> ${state.settings.geminiKey ? 'KI sortiert' : 'Speichere'} ${++done} von ${files.length} …`;
+    const doc = { id: crypto.randomUUID(), name: f.name, type: f.type, size: f.size, kind: guessKind(f.name), blob: f, include: true, order: 999 };
+    try {
+      const ai = await classifyWithAI(doc);
+      if (ai) {
+        if (KINDS[ai.art]) doc.kind = ai.art;
+        if (ai.titel) doc.titel = String(ai.titel).slice(0, 80);
+        if (ai.datum) doc.datum = String(ai.datum).slice(0, 10);
+        if (ai.art === 'anschreiben' && ai.text && !state.letterTemplate.trim()) {
+          state.letterTemplate = String(ai.text).replace(/\s*[–—]\s*/g, ', '); save();
+          toast('Dein Anschreiben wurde als Vorlage übernommen ✓', 4000);
+        }
+      }
+    } catch (err) { console.warn(err); }
+    // Ein hochgeladenes Anschreiben kommt nicht in die Mappe, die App schreibt ja für jede Firma ein neues
+    if (doc.kind === 'anschreiben') doc.include = false;
+    await DB.put(doc);
+  }
+  await sortDocs();
+  status.textContent = 'Fertig sortiert ✓ Reihenfolge in der Mappe: Anschreiben, Lebenslauf, Zeugnisse (neueste zuerst), Bescheinigungen.';
+  renderDocs();
+});
+
+async function normalizeOrder() {
+  const docs = (await DB.all()).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  for (let i = 0; i < docs.length; i++) if (docs[i].order !== i) { docs[i].order = i; await DB.put(docs[i]); }
+}
+$('#doc-list').addEventListener('change', async e => {
+  const sel = e.target.closest('[data-doc="kind"]'); if (!sel) return;
+  const docs = await DB.all(); const d = docs.find(x => x.id === sel.closest('li').dataset.id);
+  d.kind = sel.value; if (d.kind === 'anschreiben') d.include = false;
+  await DB.put(d); await sortDocs(); renderDocs();
+});
+$('#doc-list').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-doc], input[data-doc]'); if (!b) return;
+  const id = b.closest('li').dataset.id; const act = b.dataset.doc;
+  const docs = (await DB.all()).sort((a, c) => a.order - c.order);
+  const i = docs.findIndex(d => d.id === id);
+  if (act === 'include') { docs[i].include = b.checked; await DB.put(docs[i]); return; }
+  if (act === 'del') { if (!confirm(`„${docs[i].titel || docs[i].name}“ wirklich löschen?`)) return; await DB.del(id); }
+  if (act === 'up' || act === 'down') {
+    const k = act === 'up' ? i - 1 : i + 1;
+    [docs[i].order, docs[k].order] = [docs[k].order, docs[i].order];
+    await DB.put(docs[i]); await DB.put(docs[k]);
+  }
+  await normalizeOrder(); renderDocs();
+});
+
+/* Lebenslauf einmal von der KI prüfen lassen */
+async function checkCV(force) {
+  if (state.cvCheck && !force) return showCvResult();
+  if (!state.settings.geminiKey) return noAiSheet();
+  const cv = (await DB.all()).find(d => d.kind === 'lebenslauf'); if (!cv) return;
+  const btn = $('#cv-check-btn'); btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> KI liest deinen Lebenslauf …';
+  try {
+    const text = await gemini([
+      { inline_data: { mime_type: cv.type || 'application/pdf', data: await blobToBase64(cv.blob) } },
+      { text: `Du bist eine freundliche Bewerbungsberaterin. Prüfe diesen Lebenslauf einer jungen Frau, die eine kaufmännische Ausbildung im Büro sucht.
+Schreibe auf Deutsch, einfach und ermutigend, ohne Gedankenstriche, in dieser Form:
+
+Das ist schon gut:
+• (2 bis 4 Punkte)
+
+Bitte noch ändern:
+• (konkrete Punkte: fehlende Angaben wie Telefon, E-Mail, Geburtsdatum, Schulabschluss mit Datum, Lücken, Rechtschreibfehler mit Korrektur, unpassendes Foto oder E-Mail-Adresse, Datum und Unterschrift, Reihenfolge neueste zuerst, Länge)
+
+Tipp für Büro-Ausbildungen:
+• (1 bis 2 Punkte, z. B. Office-Kenntnisse, Zuverlässigkeit)
+
+Erfinde nichts. Wenn alles passt, sag das.` },
+    ], { temperature: 0.3 });
+    state.cvCheck = { text, date: today() }; save();
+    showCvResult(); renderDocs();
+  } catch (e) { toast('KI hat nicht geklappt: ' + e.message, 5000); }
+  finally { btn.disabled = false; }
+}
+function showCvResult() {
+  openSheet(`<h2>Dein Lebenslauf</h2>
+    <p class="muted small">Geprüft am ${esc(fmtDate(state.cvCheck.date))}</p>
+    <div class="card" style="white-space:pre-line">${esc(state.cvCheck.text)}</div>
+    <p class="muted small">Ändere die Punkte in deiner Lebenslauf-Datei (z. B. Word), speichere sie als PDF und lade sie hier neu hoch. Die alte löschst du mit 🗑.</p>
+    <div class="row"><button class="btn light" data-sheet="cv-again">Nochmal prüfen</button><button class="btn" onclick="closeSheet()">OK</button></div>`);
+}
+$('#cv-check-btn').addEventListener('click', () => checkCV(false));
+let letterTimer;
+$('#letter-template').addEventListener('input', e => {
+  state.letterTemplate = e.target.value;
+  clearTimeout(letterTimer);
+  letterTimer = setTimeout(() => { save(); $('#letter-saved').textContent = 'Gespeichert ✓'; }, 500);
+});
+
+/* ---------- Portale ---------- */
+function slug(s) {
+  return s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+function renderPortale() {
+  const sel = $('#portal-beruf');
+  if (!sel.options.length) sel.innerHTML = ['Büro', ...BERUFE].map(b => `<option>${esc(b)}</option>`).join('');
+  const b = sel.value.replace(/\/-?\w+/g, '').replace(/\/r$/, '');
+  const ort = state.settings.ort || meta.ort || '';
+  const km = state.settings.umkreis || meta.umkreis || 30;
+  const q = encodeURIComponent, qa = q('Ausbildung ' + b);
+  const g = site => `https://www.google.com/search?q=${q(`site:${site} Ausbildung ${b} ${ort}`)}`;
+  const links = [
+    ['Arbeitsagentur', 'Jobbörse', `https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=4&was=${q(b)}&wo=${q(ort)}&umkreis=${km}`],
+    ['Indeed', '', `https://de.indeed.com/jobs?q=${qa}&l=${q(ort)}&radius=${km}`],
+    ['StepStone', '', `https://www.stepstone.de/jobs/ausbildung-${slug(b)}${ort ? '/in-' + slug(ort) : ''}?radius=${km}`],
+    ['ausbildung.de', '', `https://www.ausbildung.de/suche/?form_main_search%5Bwhat%5D=${q(b)}&form_main_search%5Bwhere%5D=${q(ort)}`],
+    ['Google Jobs', 'sammelt viele Portale', `https://www.google.com/search?q=${q(`Ausbildung ${b} ${ort}`)}&ibp=htl;jobs`],
+    ['LinkedIn', '', `https://www.linkedin.com/jobs/search/?keywords=${qa}&location=${q(ort)}`],
+    ['Azubiyo', 'über Google', g('azubiyo.de')],
+    ['AUBI-plus', 'über Google', g('aubi-plus.de')],
+    ['azubi.de', 'über Google', g('azubi.de')],
+    ['IHK-Lehrstellenbörse', 'über Google', g('ihk-lehrstellenboerse.de')],
+    ['meinestadt.de', 'über Google', g('meinestadt.de')],
+    ['Stadt & Behörden', 'öffentlicher Dienst', `https://www.google.com/search?q=${q(`Ausbildung Verwaltung ${ort} Stadtverwaltung Kreis Bewerbung`)}`],
+  ];
+  $('#portal-links').innerHTML = links.map(([n, s, u]) =>
+    `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)} ↗${s ? `<small>${esc(s)}</small>` : ''}</a>`).join('');
+  if (!ort) $('#portal-links').insertAdjacentHTML('beforebegin', '');
+}
+$('#portal-beruf').addEventListener('change', renderPortale);
+
+/* ---------- Einstellungen ---------- */
+function showSettings() {
+  const s = state.settings;
+  openSheet(`
+    <h2>Einstellungen</h2>
+    <label class="field">Dein Vorname und Nachname (für den Dateinamen)<input id="s-name" value="${esc(s.name)}"></label>
+    <label class="field">Wohnort oder PLZ (für die Portal-Links)<input id="s-ort" value="${esc(s.ort)}"></label>
+    <label class="field">Umkreis in km<input id="s-km" type="number" inputmode="numeric" value="${esc(s.umkreis)}"></label>
+    <label class="field">Google-KI-Schlüssel (kostenlos, freiwillig)
+      <input id="s-key" type="password" autocomplete="off" value="${esc(s.geminiKey)}" placeholder="AIza…">
+    </label>
+    <p class="muted small">Holen auf <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> (mit Google-Konto anmelden, „API-Schlüssel erstellen“). Der Schlüssel bleibt nur auf diesem Gerät.</p>
+    <button class="btn wide" data-sheet="save-settings">Speichern</button>
+    <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+    <h3>Sicherung</h3>
+    <p class="muted small">Speichert deine Bewerbungen, Notizen und das Anschreiben als Datei (ohne Zeugnisse). Gut vor einem Handywechsel.</p>
+    <div class="row">
+      <button class="btn light" data-sheet="export">Sicherung speichern</button>
+      <label class="btn light">Sicherung laden<input type="file" id="s-import" accept="application/json" hidden></label>
+    </div>
+  `);
+  $('#s-import').addEventListener('change', async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const d = JSON.parse(await f.text());
+      Object.assign(state, d); save(); renderAll(); closeSheet(); toast('Sicherung geladen');
+    } catch { toast('Diese Datei passt nicht.'); }
+  });
+}
+
+/* ---------- Klicks ---------- */
+document.addEventListener('click', async e => {
+  const tab = e.target.closest('.tabs button');
+  if (tab) {
+    document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b === tab));
+    document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + tab.dataset.view));
+    window.scrollTo({ top: 0 });
+    $('#page-title').textContent = { neu: 'Stellen', meine: 'Meine Bewerbungen', docs: 'Unterlagen', portale: 'Stöbern' }[tab.dataset.view];
+    if (tab.dataset.view === 'docs') renderDocs();
+    if (tab.dataset.view === 'portale') renderPortale();
+    return;
+  }
+  const chip = e.target.closest('[data-filter]');
+  if (chip) { state.filter = chip.dataset.filter; save(); renderMeine(); return; }
+
+  const act = e.target.closest('[data-act]');
+  if (act) {
+    const card = act.closest('.job'); const id = card.dataset.id;
+    if (act.dataset.act === 'plus' || act.dataset.act === 'minus') rate(id, act.dataset.act, card);
+    if (act.dataset.act === 'details') showDetails(id);
+    if (act.dataset.act === 'apply') showApply(id);
+    if (act.dataset.act === 'status') showStatus(id);
+    return;
+  }
+
+  const s = e.target.closest('[data-sheet]');
+  if (!s) return;
+  const id = s.dataset.id; const a = id && state.apps[id];
+  switch (s.dataset.sheet) {
+    case 'plus': case 'minus': closeSheet(); rate(id, s.dataset.sheet); break;
+    case 'apply': showApply(id); break;
+    case 'status': showStatus(id); break;
+    case 'set-status':
+      a.status = s.dataset.status;
+      if (a.status === 'beworben') a.date = a.date && a.sentDate ? a.date : today(), a.sentDate = a.date;
+      save(); renderAll(); showStatus(id); break;
+    case 'save-note': a.note = $('#app-note').value; save(); closeSheet(); renderAll(); toast('Gespeichert'); break;
+    case 'remove':
+      if (!confirm('Aus „Meine“ entfernen?')) return;
+      delete state.apps[id]; state.rated[id] = 'minus'; save(); closeSheet(); renderAll(); break;
+    case 'ai': runAI(id); break;
+    case 'cv-again': closeSheet(); checkCV(true); break;
+    case 'reset-letter':
+      $('#apply-letter').value = fillTemplate(state.letterTemplate, findJob(id) || a.job);
+      a.letter = ''; save(); break;
+    case 'build': buildPdf(id); break;
+    case 'mark-sent':
+      a.status = 'beworben'; a.date = today(); a.sentDate = a.date; save(); closeSheet(); renderAll();
+      toast('Super! Jetzt heißt es warten. Ich erinnere dich nach 2 Wochen.'); break;
+    case 'save-manual': {
+      const titel = $('#m-titel').value.trim(), firma = $('#m-firma').value.trim();
+      if (!titel || !firma) { toast('Bitte Ausbildung und Firma ausfüllen'); return; }
+      const job = { id: 'm-' + Date.now(), titel, beruf: titel, arbeitgeber: firma, ort: $('#m-ort').value.trim(),
+        link: safeUrl($('#m-link').value.trim()), email: $('#m-email').value.trim(),
+        beschreibung: $('#m-text').value.trim().slice(0, 3000), source: 'selbst eingetragen' };
+      state.manual.push(job); state.rated[job.id] = 'plus';
+      state.apps[job.id] = { status: 'gemerkt', date: today(), note: '', letter: '', job };
+      save(); closeSheet(); renderAll(); toast('Eingetragen'); break;
+    }
+    case 'save-settings':
+      Object.assign(state.settings, {
+        name: $('#s-name').value.trim(), ort: $('#s-ort').value.trim(),
+        umkreis: +$('#s-km').value || 30, geminiKey: $('#s-key').value.trim(),
+      });
+      save(); closeSheet(); renderAll(); toast('Gespeichert'); break;
+    case 'export': {
+      const { settings, ...rest } = state;
+      const data = { ...rest, settings: { ...settings, geminiKey: '' } };
+      downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `ausbildung-sicherung-${today()}.json`);
+      break;
+    }
+  }
+});
+$('#btn-settings').addEventListener('click', showSettings);
+$('#btn-add-job').addEventListener('click', showAddJob);
+$('#search').addEventListener('input', renderNeu);
+
+function renderAll() {
+  const n = state.settings.name.split(' ')[0];
+  const h = new Date().getHours();
+  $('#hello').textContent = `${h < 11 ? 'Guten Morgen' : h < 18 ? 'Hallo' : 'Guten Abend'}${n ? ', ' + n : ''}!`;
+  renderNeu(); renderMeine();
+  if ($('#view-portale').classList.contains('active')) renderPortale();
+}
+
+/* Einrichtungs-Link: …/#ki=SCHLÜSSEL speichert den KI-Schlüssel auf diesem Gerät */
+(() => {
+  const m = location.hash.match(/[#&]ki=([\w-]{20,})/);
+  if (m) {
+    state.settings.geminiKey = m[1]; save();
+    history.replaceState(null, '', location.pathname + location.search);
+    setTimeout(() => toast('KI ist eingerichtet ✓', 4000), 300);
+  }
+})();
+
+/* Start */
+renderAll();
+loadJobs();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadJobs(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

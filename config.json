@@ -1,0 +1,27 @@
+{
+  "ort": "41352",
+  "umkreis": 25,
+  "tageZurueck": 30,
+  "suchbegriffe": [
+    "Kaufmann für Büromanagement",
+    "Verwaltungsfachangestellte",
+    "Industriekaufmann",
+    "Kaufmann für Groß- und Außenhandelsmanagement",
+    "Steuerfachangestellte",
+    "Rechtsanwaltsfachangestellte",
+    "Notarfachangestellte",
+    "Kaufmann im Gesundheitswesen",
+    "Immobilienkaufmann",
+    "Personaldienstleistungskaufmann",
+    "Sozialversicherungsfachangestellte",
+    "Bankkaufmann",
+    "Kaufmann für Versicherungen und Finanzanlagen",
+    "Kaufmann für Dialogmarketing",
+    "Speditionskaufmann",
+    "Automobilkaufmann",
+    "Justizfachangestellte",
+    "Kaufmann für IT-System-Management"
+  ],
+  "bueroWoerter": ["büro", "kauf", "verwaltung", "fachangestellt", "office", "sekretär", "assistenz", "personal", "steuer", "rechtsanwalt", "notar", "versicherung", "bank", "spedition", "immobilien", "dialogmarketing", "sachbearbeit"],
+  "ausschliessen": ["pflege", "koch", "friseur", "elektron", "mechatron", "zahnmedizin", "einzelhandel", "verkäufer"]
+}

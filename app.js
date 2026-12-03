@@ -1422,7 +1422,7 @@ function renderAll() {
 
 /* Einrichtungs-Link: …/#ki=SCHLÜSSEL speichert den KI-Schlüssel auf diesem Gerät */
 (() => {
-  const m = location.hash.match(/[#&]ki=([\w-]{20,})/);
+  const m = location.hash.match(/[#&]ki=([\w.~-]{20,})/);
   if (m) {
     state.settings.geminiKey = m[1];
     const nm = location.hash.match(/[#&]name=([^&]+)/);

@@ -96,17 +96,23 @@ const findJob = id => allJobs().find(j => j.id === id) || state.apps[id]?.job;
 
 /* ---------- Stellen laden ---------- */
 async function loadJobs() {
+  let data = null;
   try {
     const r = await fetch('jobs.json?t=' + Date.now(), { cache: 'no-store' });
-    const data = await r.json();
-    jobs = (data.jobs || []).map(j => ({ source: 'Arbeitsagentur', ...j }));
-    meta = data;
-    localStorage.setItem('af-jobs-cache', JSON.stringify(data));
-  } catch {
-    const c = JSON.parse(localStorage.getItem('af-jobs-cache') || '{}');
-    jobs = (c.jobs || []); meta = c;
-    toast('Offline: zeige die zuletzt geladenen Stellen');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    data = await r.json();
+    // Kopie für offline in den großen Speicher (localStorage ist auf dem iPhone zu klein)
+    try { const c = await caches.open('af-jobs'); await c.put('jobs-last', new Response(JSON.stringify(data))); } catch {}
+    try { localStorage.removeItem('af-jobs-cache'); } catch {}
+  } catch (e) {
+    try { const c = await caches.open('af-jobs'); const m = await c.match('jobs-last'); if (m) data = await m.json(); } catch {}
+    if (!data) { try { data = JSON.parse(localStorage.getItem('af-jobs-cache') || 'null'); } catch {} }
+    if (data) toast('Kein Netz: zeige die zuletzt geladenen Stellen', 3500);
+    else toast('Stellen konnten nicht geladen werden. Tippe oben auf das Rad zum Neu laden.', 5000);
   }
+  data = data || {};
+  jobs = (data.jobs || []).map(j => ({ source: 'Arbeitsagentur', ...j }));
+  meta = data;
   const when = meta.updatedAt ? `Gesucht am ${fmtDate(meta.updatedAt)}, ${new Date(meta.updatedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr` : 'Noch keine Morgensuche gelaufen';
   $('#updated').textContent = when + (meta.ort ? ` · rund um ${state.settings.ort || meta.ort}, ${Math.min(+state.settings.umkreis || 25, meta.umkreis || 50)} km` : '');
   renderAll();

@@ -243,5 +243,5 @@ for (const j of jobs) {
 }
 console.log(`Details: ${tried} Anzeigen angeschaut, ${mails} E-Mail-Adressen gefunden`);
 const neu = jobs.filter(j => j.firstSeen === today).length;
-await writeFile(OUT, JSON.stringify({ updatedAt: new Date().toISOString(), ort: cfg.ort, umkreis: cfg.umkreis, anzahl: jobs.length, neu, jobs }, null, 1) + '\n');
+await writeFile(OUT, JSON.stringify({ updatedAt: new Date().toISOString(), ort: cfg.ort, umkreis: cfg.umkreis, anzahl: jobs.length, neu, jobs }) + '\n');
 console.log(`Fertig: ${jobs.length} Stellen, davon ${neu} neu.`);

@@ -2,7 +2,7 @@ name: Morgensuche
 
 on:
   schedule:
-    - cron: '30 4 * * *'   # jeden Tag ca. 5:30 Uhr (Winter) bzw. 6:30 Uhr (Sommer)
+    - cron: '30 4,10,15 * * *'   # 5:30, 11:30 und 16:30 Uhr (Winter), im Sommer eine Stunde später
   workflow_dispatch:        # Knopf "Run workflow" zum sofortigen Suchen
 
 permissions:

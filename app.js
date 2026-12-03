@@ -1362,8 +1362,19 @@ document.addEventListener('click', async e => {
     case 'share-setup': {
       const url = location.origin + location.pathname + '#ki=' + state.settings.geminiKey + (state.settings.name ? '&name=' + encodeURIComponent(state.settings.name) : '');
       const text = 'Hier ist deine Ausbildungs-App 🎓 Öffne den Link in Safari, tippe unten auf Teilen und dann auf „Zum Home-Bildschirm“. Alles ist schon eingerichtet:';
-      if (navigator.share) { try { await navigator.share({ title: 'Ausbildungs-App einrichten', text, url }); } catch {} }
-      else { try { await navigator.clipboard.writeText(url); toast('Link kopiert. Jetzt in WhatsApp oder Nachrichten einfügen (Cmd + V).', 5000); } catch { prompt('Diesen Link an Maya schicken:', url); } }
+      openSheet(`<h2>📲 Link für Maya</h2>
+        <p>Diesen Link an Maya schicken. Wenn sie ihn öffnet, ist die App fertig eingerichtet.</p>
+        <textarea id="setup-link" rows="4" readonly style="font-size:13px">${esc(url)}</textarea>
+        <button class="btn wide" id="setup-copy">Link kopieren</button>
+        ${navigator.share ? '<button class="btn tinted wide" id="setup-share">Teilen (WhatsApp, Nachrichten …)</button>' : ''}
+        <p class="muted small">Nach dem Kopieren in WhatsApp oder Nachrichten einfügen (am Mac Cmd + V, am Handy lange tippen und „Einsetzen“).</p>`);
+      $('#setup-link').addEventListener('focus', e => e.target.select());
+      $('#setup-copy').addEventListener('click', async () => {
+        const ta = $('#setup-link'); ta.select();
+        let ok = false; try { await navigator.clipboard.writeText(url); ok = true; } catch { try { ok = document.execCommand('copy'); } catch {} }
+        $('#setup-copy').textContent = ok ? '✓ Kopiert' : 'Bitte Link oben markieren und kopieren';
+      });
+      $('#setup-share')?.addEventListener('click', async () => { try { await navigator.share({ title: 'Ausbildungs-App', text: text + ' ' + url }); } catch {} });
       break;
     }
     case 'export': {

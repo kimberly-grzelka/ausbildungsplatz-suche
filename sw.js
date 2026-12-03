@@ -1,5 +1,5 @@
 // Offline-Speicher: App-Dateien zwischenspeichern, Stellen immer frisch holen.
-const CACHE = 'af-v15';
+const CACHE = 'af-v16';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/favicon-32.png', 'icons/icon-192.png', 'icons/icon-180.png',
   'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js'];
 

@@ -166,10 +166,13 @@ const jobs = [...found.values()].map(({ _dup, ...j }) => {
   return {
     ...j,
     email: j.email || o.email || '',
+    kontakt: j.kontakt || o.kontakt || '',
+    telefon: j.telefon || o.telefon || '',
     beschreibung: j.beschreibung || o.beschreibung || '',
     link: typeof j.link === 'string' && j.link.startsWith('https://') ? j.link : '',
     firstSeen: o.firstSeen || today,
     _detailTried: o._detailTried || false,
+    _d2: o._d2 || false,
   };
 });
 
@@ -185,10 +188,24 @@ async function getText(url, opts = {}) {
     return r.ok ? await r.text() : '';
   } catch { return ''; } finally { clearTimeout(t); }
 }
+// Ansprechpartner und Telefon aus dem Anzeigentext holen
+const PHONE_RE = /(?:\+49|0)[\d][\d \/\-()]{6,18}\d/;
+function pickContact(text) {
+  const t = String(text || '');
+  const i = t.search(/Ansprech|Kontakt|Rückfragen|Fragen\?/i);
+  const part = i >= 0 ? t.slice(i, i + 400) : '';
+  const tel = (part.match(PHONE_RE) || t.match(/(?:Tel\.?|Telefon)[:\s]*((?:\+49|0)[\d][\d \/\-()]{6,18}\d)/i) || [])[0] || '';
+  const m1 = part.match(/(?:Frau|Herr)\s+[A-ZÄÖÜ][\wäöüß-]+(?:\s+[A-ZÄÖÜ][\wäöüß-]+)?/);
+  const m2 = part.match(/[•*]\s*([A-ZÄÖÜ][\wäöüß-]+\s+[A-ZÄÖÜ][\wäöüß-]+)/);
+  const name = m1 ? m1[0] : m2 ? m2[1] : '';
+  return { tel: tel.replace(/^(Tel\.?|Telefon)[:\s]*/i, '').trim(), name: String(name).trim() };
+}
 let tried = 0, mails = 0;
 for (const j of jobs) {
-  if (j._detailTried || tried >= 250) continue;
-  j._detailTried = true; tried++;
+  // Neu: Stellen ohne E-Mail einmal erneut anschauen, um Ansprechpartner zu finden
+  if (j._detailTried && !j._d2 && !j.email && tried < 600) j._detailTried = false;
+  if (j._detailTried || tried >= 600) continue;
+  j._detailTried = true; j._d2 = true; tried++;
   if (j.source === 'Arbeitsagentur') {
     const ref = j.id.replace(/^ba-/, '');
     const b64 = Buffer.from(ref).toString('base64');
@@ -205,6 +222,9 @@ for (const j of jobs) {
         const d = JSON.parse(raw);
         const desc = clean(d.stellenangebotsBeschreibung || d.stellenbeschreibung || d.beschreibung || '');
         if (desc && !j.beschreibung) j.beschreibung = desc.slice(0, 1500);
+        const c = pickContact(desc);
+        if (c.tel && !j.telefon) j.telefon = c.tel;
+        if (c.name && !j.kontakt) j.kontakt = c.name;
       } catch {}
       j.email = j.email || pickEmail(raw);
     }

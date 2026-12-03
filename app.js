@@ -177,6 +177,17 @@ function renderNeu() {
   }).join('');
 }
 
+function unmerk(id) {
+  const a = state.apps[id];
+  if (a && a.status !== 'gemerkt' && !confirm('Diese Bewerbung wirklich aus „Meine“ nehmen?')) return;
+  delete state.apps[id]; delete state.rated[id]; save(); renderAll();
+  toast('Nicht mehr gemerkt. Die Stelle ist wieder unter „Stellen“.', 3000);
+}
+function telLink(t) { return 'tel:' + String(t).replace(/[^\d+]/g, ''); }
+function contactHtml(j) {
+  if (!j.kontakt && !j.telefon) return '';
+  return `<p class="contact-line">👤 ${j.kontakt ? esc(j.kontakt) : 'Ansprechpartner'}${j.telefon ? ` · <a href="${esc(telLink(j.telefon))}">📞 ${esc(j.telefon)}</a>` : ''}</p>`;
+}
 function rate(id, val, el) {
   state.rated[id] = val;
   if (val === 'plus' && !state.apps[id]) {
@@ -225,7 +236,8 @@ function renderMeine() {
       </p>
       <div class="job-actions">
         ${e.status === 'gemerkt'
-          ? `<button class="btn accent" data-act="apply">Bewerbung fertig machen</button>`
+          ? `<button class="btn accent" data-act="apply">Bewerbung fertig machen</button>
+             <button class="btn light" data-act="unmerk" aria-label="Nicht mehr merken">☆ Entmerken</button>`
           : `<button class="btn ghost" data-act="status">Status ändern</button>`}
         ${waitDays >= 14 ? `<button class="btn tinted" data-act="followup">Nachfragen</button>` : ''}
         ${e.status === 'gespraech' ? `<button class="btn tinted" data-act="practice">🎤 Üben</button>` : ''}
@@ -239,14 +251,49 @@ function renderMeine() {
 /* ---------- Sheet (Details, Status, Bewerbung) ---------- */
 function openSheet(html) {
   $('#sheet-body').innerHTML = html;
+  $('#sheet').style.transform = ''; $('#sheet').scrollTop = 0;
   $('#sheet').hidden = false; $('#sheet-backdrop').hidden = false;
   document.body.style.overflow = 'hidden';
 }
 function closeSheet() {
+  $('#sheet').style.transform = '';
   $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true;
   document.body.style.overflow = '';
 }
 $('#sheet-backdrop').addEventListener('click', closeSheet);
+$('#sheet-close').addEventListener('click', closeSheet);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
+(() => {
+  // Runterwischen zum Schließen: am Griff immer, sonst nur ganz oben im Fenster
+  const sh = $('#sheet'); let y0 = null, dy = 0;
+  sh.addEventListener('touchstart', e => {
+    const onTop = e.target.closest('#sheet-top');
+    if (!onTop && (sh.scrollTop > 0 || e.target.closest('textarea, input, select'))) { y0 = null; return; }
+    y0 = e.touches[0].clientY; dy = 0;
+  }, { passive: true });
+  sh.addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy > 0 && (sh.scrollTop <= 0 || e.target.closest('#sheet-top'))) {
+      e.preventDefault(); sh.classList.add('dragging'); sh.style.transform = `translateY(${dy}px)`;
+    } else if (dy < 0) { y0 = null; sh.classList.remove('dragging'); sh.style.transform = ''; }
+  }, { passive: false });
+  sh.addEventListener('touchend', () => {
+    if (y0 == null) return;
+    sh.classList.remove('dragging');
+    if (dy > 90) { sh.style.transform = 'translateY(100%)'; setTimeout(closeSheet, 200); }
+    else sh.style.transform = '';
+    y0 = null; dy = 0;
+  });
+})();
+// Kein Reinzoomen mit zwei Fingern (iPhone ignoriert sonst die Einstellung)
+['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+let lastTap = 0;
+document.addEventListener('touchend', e => {
+  const now = Date.now();
+  if (now - lastTap < 300 && !e.target.closest('input, textarea, select')) e.preventDefault();
+  lastTap = now;
+}, { passive: false });
 
 function showDetails(id) {
   const j = findJob(id); if (!j) return;
@@ -263,17 +310,20 @@ function showDetails(id) {
     </p>
     ${j.beschreibung ? `<p style="white-space:pre-line">${esc(j.beschreibung)}</p>` : ''}
     ${j.email ? `<p>✉️ Bewerbung an: <b>${esc(j.email)}</b></p>` : ''}
+    ${contactHtml(j)}
     <div class="row">
       ${link ? `<a class="btn ghost" href="${esc(link)}" target="_blank" rel="noopener">Anzeige öffnen ↗</a>` : ''}
     </div>
     <p class="muted small">In der Anzeige steht, wie sich die Firma die Bewerbung wünscht (E-Mail oder Online-Formular) und an wen sie geht.</p>
     <div class="row">
-      ${app ? `<button class="btn accent" data-sheet="apply" data-id="${esc(id)}">Bewerbung fertig machen</button>
+      ${app ? `<button class="btn accent" data-sheet="apply" data-id="${esc(id)}">${app.status === 'gemerkt' ? 'Bewerbung fertig machen' : 'Bewerbung ansehen'}</button>
                <button class="btn ghost" data-sheet="status" data-id="${esc(id)}">Status</button>`
             : `<button class="btn light" data-sheet="minus" data-id="${esc(id)}">− Passt nicht</button>
                <button class="btn" data-sheet="plus" data-id="${esc(id)}">+ Merken</button>`}
     </div>
-    ${app ? `<button class="btn light wide" data-sheet="remove" data-id="${esc(id)}">Aus „Meine“ entfernen</button>` : ''}
+    ${app ? (app.status === 'gemerkt'
+      ? `<button class="btn light wide" data-sheet="unmerk" data-id="${esc(id)}">☆ Nicht mehr merken</button>`
+      : `<button class="btn light wide" data-sheet="remove" data-id="${esc(id)}">Aus „Meine“ entfernen</button>`) : ''}
   `);
 }
 
@@ -386,6 +436,7 @@ async function showApply(id) {
     .filter(d => d.kind !== 'anschreiben' && d.kind !== 'foto' && !d.replaced && !(d.generated && !state.cv?.done));
   const letter = a.letter || fillTemplate(state.letterTemplate, j);
   const hasKey = !!state.settings.geminiKey;
+  const mailTo = a.email || j.email || findEmail(j.beschreibung);
   openSheet(`
     <h2>Bewerbung an ${esc(j.arbeitgeber)}</h2>
     <p class="muted">${esc(j.titel)}</p>
@@ -406,15 +457,20 @@ async function showApply(id) {
       : `<p class="hint">Noch keine Dateien. Lade unter „Unterlagen“ Lebenslauf und Zeugnisse hoch.</p>`}
 
     <div class="step"><span class="step-num">3</span><h3>Abschicken</h3></div>
+    ${mailTo ? '' : `<div class="no-mail"><b>In dieser Anzeige steht keine E-Mail-Adresse.</b>
+      Viele große Firmen wollen die Bewerbung über ihre eigene Seite. Öffne die Anzeige und tippe dort auf „Bewerben“. Deine fertige Mappe (PDF) lädst du dort hoch.
+      ${contactHtml(j) ? `<br>Du kannst auch anrufen und fragen, wohin die Bewerbung soll:${contactHtml(j)}` : ''}
+      ${safeUrl(j.link) ? `<a class="btn ghost wide" href="${esc(safeUrl(j.link))}" target="_blank" rel="noopener">Anzeige öffnen ↗</a>` : ''}
+      <div class="footnote" style="margin:8px 0 0">Steht dort doch eine E-Mail? Dann trag sie unten bei „An“ ein.</div></div>`}
     <p class="footnote" style="margin:0 0 6px">So kommt deine E-Mail bei der Firma an:</p>
     <div class="mail-preview">
-      <div class="mail-row"><span>An:</span><input id="apply-email" type="email" inputmode="email" value="${esc(a.email || j.email || findEmail(j.beschreibung))}" placeholder="E-Mail der Firma eintragen"></div>
+      <div class="mail-row"><span>An:</span><input id="apply-email" type="email" inputmode="email" value="${esc(a.email || j.email || findEmail(j.beschreibung))}" placeholder="Hier E-Mail der Firma eintragen"></div>
       <div class="mail-row"><span>Betreff:</span><b>${esc(mailSubject(j))}</b></div>
       <textarea id="apply-mail" rows="8">${esc(a.mail || defaultMail(j))}</textarea>
       <div class="mail-attach">📎 ${esc(pdfName(j))}</div>
     </div>
     <button class="btn accent wide" data-sheet="build" data-id="${esc(id)}" id="btn-build">📎 Bewerbungsmappe erstellen und senden</button>
-    <p class="muted small">Danach öffnet sich das Teilen-Menü: „Mail“ antippen, ins Feld „An“ tippen und einfügen (die Adresse ist schon kopiert), senden. Gibt es nur ein Online-Formular, dort die PDF hochladen.</p>
+    <p class="muted small">${mailTo ? 'Danach öffnet sich das Teilen-Menü: „Mail“ antippen, ins Feld „An“ tippen und einfügen (die Adresse ist schon kopiert), senden.' : 'Danach öffnet sich das Teilen-Menü: „In Dateien sichern“ antippen. Dann kannst du die PDF auf der Seite der Firma hochladen.'} Du kannst das Fenster jederzeit mit ✕ oben rechts oder Runterwischen schließen, es bleibt alles gespeichert.</p>
     <button class="btn ghost wide" data-sheet="mark-sent" data-id="${esc(id)}">✓ Ich habe abgeschickt</button>
   `);
   $('#apply-letter').addEventListener('input', e => { a.letter = e.target.value; save(); });
@@ -1308,6 +1364,7 @@ document.addEventListener('click', async e => {
   if (act) {
     const card = act.closest('.job'); const id = card.dataset.id;
     if (act.dataset.act === 'plus' || act.dataset.act === 'minus') rate(id, act.dataset.act, card);
+    if (act.dataset.act === 'unmerk') unmerk(id);
     if (act.dataset.act === 'restore') { delete state.rated[id]; save(); renderAll(); toast('Zurückgeholt ✓'); }
     if (act.dataset.act === 'details') showDetails(id);
     if (act.dataset.act === 'apply') showApply(id);
@@ -1329,6 +1386,7 @@ document.addEventListener('click', async e => {
       if (a.status === 'beworben') a.date = a.date && a.sentDate ? a.date : today(), a.sentDate = a.date;
       save(); renderAll(); showStatus(id); break;
     case 'save-note': a.note = $('#app-note').value; save(); closeSheet(); renderAll(); toast('Gespeichert'); break;
+    case 'unmerk': closeSheet(); unmerk(id); break;
     case 'remove':
       if (!confirm('Aus „Meine“ entfernen?')) return;
       delete state.apps[id]; state.rated[id] = 'minus'; save(); closeSheet(); renderAll(); break;

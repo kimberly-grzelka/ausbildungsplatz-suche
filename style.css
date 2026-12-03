@@ -291,11 +291,11 @@ textarea { resize: vertical; line-height: 1.5; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 /* Aktualisieren */
-.hero { padding-right: 56px; overflow: clip; }
+.hero { padding-right: 16px; overflow: clip; }
 .hero > div { min-width: 0; }
 .photo-box[hidden] { display: none; }
 .refresh { z-index: 1; }
-.refresh { position: absolute; top: 50%; right: 16px; margin-top: -22px; width: 44px; height: 44px; border-radius: 50%;
+.refresh { position: static; flex: none; margin-left: auto; width: 44px; height: 44px; border-radius: 50%;
   border: 0; background: #fff; color: #5856d6; cursor: pointer; display: grid; place-items: center;
   box-shadow: 0 4px 14px rgba(30,20,90,.28), inset 0 -1px 0 rgba(0,0,0,.06); transition: transform .15s; }
 .refresh:active { transform: scale(.88); }
@@ -333,3 +333,42 @@ textarea { resize: vertical; line-height: 1.5; }
 /* Technik-Bereich in den Einstellungen */
 details.advanced { margin-top: 22px; border-top: 0.5px solid var(--sep); padding-top: 12px; }
 details.advanced summary { color: var(--label2); font-size: 14px; cursor: pointer; }
+
+/* Feste Struktur: kein Wackeln, kein Zoomen, nichts läuft über den Rand */
+html { touch-action: pan-x pan-y; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html, body { overflow-x: hidden; overscroll-behavior-x: none; max-width: 100%; }
+body { overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }
+main, .top, .group, .job, .sheet, .hero { min-width: 0; }
+.job-title, .job-firm, .sheet h2, .sheet p, .hint, .empty, .hero-label, .hero-sub, .doc-name, .status-pill { overflow-wrap: anywhere; hyphens: auto; -webkit-hyphens: auto; }
+.job-meta span { max-width: 100%; overflow-wrap: anywhere; }
+.chips .chip, .btn, .tab { hyphens: manual; }
+.btn { max-width: 100%; white-space: normal; }
+img, svg, video, canvas { max-width: 100%; }
+.hero > div { flex: 1 1 auto; }
+.hero-sub { line-height: 1.3; }
+/* iPhone zoomt bei Feldern unter 16px automatisch rein: deshalb mindestens 16px */
+input, select, textarea, .field input, .field select, .mail-row input, .mail-preview textarea, .doc-kind-select { font-size: 16px !important; }
+
+/* Fenster von unten: Griff, Schließen-Knopf, Runterwischen */
+.sheet { overscroll-behavior: contain; transition: transform .25s cubic-bezier(.2,.9,.25,1); }
+.sheet.dragging { transition: none; }
+.sheet-top { position: sticky; top: -6px; z-index: 2; background: var(--bg); margin: -6px -18px 6px; padding: 8px 18px 6px; display: flex; justify-content: center; align-items: center; min-height: 40px; touch-action: none; cursor: grab; }
+.sheet-top .sheet-handle { margin: 0; width: 40px; }
+.sheet-close { position: absolute; right: 12px; top: 8px; width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--fill); color: var(--label2); display: grid; place-items: center; cursor: pointer; }
+.sheet-close:active { transform: scale(.9); }
+.sheet-backdrop.closing, .sheet.closing { opacity: 0; transition: opacity .2s; }
+.no-mail { background: color-mix(in srgb, var(--orange) 14%, transparent); border-radius: 12px; padding: 12px 14px; font-size: 15px; margin: 0 0 10px; }
+.no-mail b { display: block; margin-bottom: 4px; }
+.no-mail .btn { margin-top: 8px; }
+.contact-line { font-size: 15px; margin: 6px 0; }
+.contact-line a { color: var(--blue); text-decoration: none; font-weight: 600; }
+.hero > .hero-num { flex: none; white-space: nowrap; overflow-wrap: normal; hyphens: none; }
+.hero > .refresh { flex: none; }
+#neu-filter { flex-wrap: wrap; overflow: visible; }
+/* Knöpfe in den Karten: nie über den Rand, notfalls zweite Zeile */
+#list-meine .job-actions { flex-wrap: wrap; gap: 8px; }
+#list-meine .job-actions .btn { white-space: nowrap; flex: 1 1 auto; margin: 0; }
+#list-meine .job-actions .btn.accent { flex-basis: 100%; }
+#list-meine .job-actions .spacer { display: none; }
+textarea, input { hyphens: manual; -webkit-hyphens: manual; }
+.sheet .doc-list .doc-name { white-space: normal; overflow: visible; }

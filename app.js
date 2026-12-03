@@ -471,16 +471,24 @@ Regeln:
 async function gemini(parts, { json = false, temperature = 0.5 } = {}) {
   const key = state.settings.geminiKey;
   if (!key) throw new Error('KI ist noch nicht eingerichtet');
-  const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts }],
-      generationConfig: { temperature, ...(json ? { responseMimeType: 'application/json' } : {}) },
-    }),
+  // Bestes Modell zuerst; wenn es überlastet oder abgeschaltet ist, automatisch das nächste
+  const MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
+  const body = JSON.stringify({
+    contents: [{ role: 'user', parts }],
+    generationConfig: { temperature, ...(json ? { responseMimeType: 'application/json' } : {}) },
   });
-  const data = await r.json();
-  if (!r.ok) throw new Error(data.error?.message || 'Fehler ' + r.status);
+  let data, lastErr;
+  for (const m of MODELS) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body,
+    });
+    data = await r.json().catch(() => ({}));
+    if (r.ok) break;
+    lastErr = data.error?.message || 'Fehler ' + r.status;
+    if (![404, 429, 500, 503].includes(r.status) && !/no longer available|not found|demand|overloaded/i.test(lastErr)) throw new Error(lastErr);
+    data = null;
+  }
+  if (!data) throw new Error('Die KI ist gerade überlastet. Bitte in ein paar Minuten nochmal versuchen.');
   const text = data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
   if (!text) throw new Error('Leere Antwort');
   return json ? JSON.parse(text) : text;

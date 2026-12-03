@@ -172,7 +172,7 @@ const jobs = [...found.values()].map(({ _dup, ...j }) => {
     link: typeof j.link === 'string' && j.link.startsWith('https://') ? j.link : '',
     firstSeen: o.firstSeen || today,
     _detailTried: o._detailTried || false,
-    _d2: o._d2 || false,
+    _d2: o._d2 || 0,
   };
 });
 
@@ -192,8 +192,12 @@ async function getText(url, opts = {}) {
 const PHONE_RE = /(?:\+49|0)[\d][\d \/\-()]{6,18}\d/;
 function pickContact(text) {
   const t = String(text || '');
-  const i = t.search(/Ansprech|Kontakt|Rückfragen|Fragen\?/i);
-  const part = i >= 0 ? t.slice(i, i + 400) : '';
+  // alle Stellen mit Ansprechpartner/Kontakt/Rückfragen prüfen, die letzte mit Telefon oder Name gewinnt
+  let part = '';
+  for (const m of t.matchAll(/Ansprech|Kontakt|Rückfragen|Fragen\?/gi)) {
+    const p = t.slice(m.index, m.index + 400);
+    if (PHONE_RE.test(p) || /(?:Frau|Herr)\s+[A-ZÄÖÜ]|[•*]\s*[A-ZÄÖÜ][\wäöüß-]+\s+[A-ZÄÖÜ]/.test(p)) part = p;
+  }
   const tel = (part.match(PHONE_RE) || t.match(/(?:Tel\.?|Telefon)[:\s]*((?:\+49|0)[\d][\d \/\-()]{6,18}\d)/i) || [])[0] || '';
   const m1 = part.match(/(?:Frau|Herr)\s+[A-ZÄÖÜ][\wäöüß-]+(?:\s+[A-ZÄÖÜ][\wäöüß-]+)?/);
   const m2 = part.match(/[•*]\s*([A-ZÄÖÜ][\wäöüß-]+\s+[A-ZÄÖÜ][\wäöüß-]+)/);
@@ -203,9 +207,9 @@ function pickContact(text) {
 let tried = 0, mails = 0;
 for (const j of jobs) {
   // Neu: Stellen ohne E-Mail einmal erneut anschauen, um Ansprechpartner zu finden
-  if (j._detailTried && !j._d2 && !j.email && tried < 600) j._detailTried = false;
+  if (j._detailTried && j._d2 !== 3 && !j.email && !j.telefon && tried < 600) j._detailTried = false;
   if (j._detailTried || tried >= 600) continue;
-  j._detailTried = true; j._d2 = true; tried++;
+  j._detailTried = true; j._d2 = 3; tried++;
   if (j.source === 'Arbeitsagentur') {
     const ref = j.id.replace(/^ba-/, '');
     const b64 = Buffer.from(ref).toString('base64');

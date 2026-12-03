@@ -1,8 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#1f5f5b"/>
-  <rect x="136" y="196" width="240" height="170" rx="26" fill="#f6f2ea"/>
-  <path d="M206 196v-26a24 24 0 0 1 24-24h52a24 24 0 0 1 24 24v26" fill="none" stroke="#f6f2ea" stroke-width="22"/>
-  <rect x="136" y="258" width="240" height="22" fill="#1f5f5b" opacity=".18"/>
-  <circle cx="376" cy="150" r="46" fill="#ff8a5b"/>
-  <path d="M376 128v44M354 150h44" stroke="#fff" stroke-width="12" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2f8cff"/>
+      <stop offset=".55" stop-color="#5a4ff0"/>
+      <stop offset="1" stop-color="#a24ee6"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".25" cy=".12" r=".75">
+      <stop offset="0" stop-color="#fff" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="case" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e9e7ff"/>
+    </linearGradient>
+    <linearGradient id="star" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe27a"/>
+      <stop offset="1" stop-color="#ffb21f"/>
+    </linearGradient>
+    <filter id="sh" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#2a1475" flood-opacity=".35"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" rx="230" fill="url(#bg)"/>
+  <rect width="1024" height="1024" rx="230" fill="url(#glow)"/>
+  <g filter="url(#sh)">
+    <path d="M405 330v-38a48 48 0 0 1 48-48h118a48 48 0 0 1 48 48v38" fill="none" stroke="#fff" stroke-width="44" stroke-linecap="round"/>
+    <rect x="232" y="330" width="560" height="420" rx="82" fill="url(#case)"/>
+  </g>
+  <path d="M232 488c88 44 186 64 280 64s192-20 280-64" fill="none" stroke="#5a4ff0" stroke-opacity=".16" stroke-width="22" stroke-linecap="round"/>
+  <rect x="470" y="512" width="84" height="76" rx="22" fill="#5a4ff0"/>
+  <g filter="url(#sh)">
+    <path d="M770 168c10 62 34 86 96 96-62 10-86 34-96 96-10-62-34-86-96-96 62-10 86-34 96-96z" fill="url(#star)"/>
+  </g>
 </svg>

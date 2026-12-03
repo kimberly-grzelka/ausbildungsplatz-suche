@@ -35,7 +35,7 @@ const add = job => {
 let okSources = 0;
 
 /* 1. Arbeitsagentur */
-const BA_PATHS = ['pc/v4/jobs', 'pc/v4/app/jobs'];
+const BA_PATHS = ['pc/v6/jobs', 'pc/v4/jobs', 'pc/v4/app/jobs'];
 const UA = 'Mozilla/5.0 (compatible; Ausbildungsplatz-Suche/1.0; +https://github.com/kimberly-grzelka/ausbildungsplatz-suche)';
 async function baSearch(was) {
   const qs = new URLSearchParams({ was, wo: cfg.ort, umkreis: cfg.umkreis, angebotsart: 4, size: 100, page: 1, veroeffentlichtseit: cfg.tageZurueck });
@@ -53,21 +53,29 @@ let baOk = 0;
 for (const was of cfg.suchbegriffe) {
   try {
     const data = await baSearch(was);
-    for (const s of data.stellenangebote || []) {
+    const list = data.stellenangebote || data.ergebnisliste || [];
+    for (const s of list) {
+      const ref = s.refnr || s.referenznummer;
+      if (!ref) continue;
+      const loc = s.arbeitsort || (Array.isArray(s.stellenlokationen) ? s.stellenlokationen[0] : s.stellenlokationen) || {};
+      const adr = loc.adresse || loc;
+      const firma = typeof s.firma === 'object' ? (s.firma?.name || '') : (s.firma || s.arbeitgeber || '');
+      const entf = loc.entfernung ?? s.entfernung;
       add({
-        id: 'ba-' + s.refnr,
-        titel: s.titel || s.beruf,
-        beruf: s.beruf,
-        arbeitgeber: s.arbeitgeber,
-        ort: s.arbeitsort?.ort,
-        plz: s.arbeitsort?.plz,
-        entfernung: s.arbeitsort?.entfernung != null ? Number(s.arbeitsort.entfernung) : null,
+        id: 'ba-' + ref,
+        titel: s.titel || s.stellenangebotsTitel || s.beruf,
+        beruf: s.beruf || (Array.isArray(s.berufe) ? s.berufe[0] : '') || '',
+        arbeitgeber: firma,
+        ort: adr.ort || loc.ort,
+        plz: adr.plz || loc.plz,
+        entfernung: entf != null && entf !== '' ? Number(entf) : null,
         eintritt: s.eintrittsdatum,
-        veroeffentlicht: s.aktuelleVeroeffentlichungsdatum,
-        link: s.externeUrl?.startsWith('https://') ? s.externeUrl : `https://www.arbeitsagentur.de/jobsuche/jobdetail/${encodeURIComponent(s.refnr)}`,
+        veroeffentlicht: s.aktuelleVeroeffentlichungsdatum || s.datumErsteVeroeffentlichung || s.aenderungsdatum,
+        link: s.externeUrl?.startsWith('https://') ? s.externeUrl : `https://www.arbeitsagentur.de/jobsuche/jobdetail/${encodeURIComponent(ref)}`,
         source: 'Arbeitsagentur',
       });
     }
+    if (!list.length && baOk === 0) console.log('Antwort ohne Treffer, Felder:', Object.keys(data).join(','));
     baOk++;
   } catch (e) { console.log(`Arbeitsagentur "${was}": ${e.message}`); }
   await new Promise(r => setTimeout(r, 400));
@@ -180,9 +188,9 @@ for (const j of jobs) {
     let raw = '';
     for (const u of [
       `https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v4/jobdetails/${b64}`,
-      `https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v2/jobdetails/${b64}`,
+      `https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v3/jobdetails/${b64}`,
     ]) {
-      raw = await getText(u, { headers: { 'X-API-Key': 'jobboerse-jobsuche', Accept: 'application/json' } });
+      raw = await getText(u, { headers: { 'X-API-Key': 'jobboerse-jobsuche', Accept: 'application/json', 'User-Agent': UA } });
       if (raw) break;
     }
     if (raw) {
